@@ -630,6 +630,9 @@ def build():
     add_music(joined, OUT / "video.mp4")
     total = duration(OUT / "video.mp4")
     log(f"Video ready: {total:.1f}s")
+    # cover picture for search, channel page and the Shorts shelf (= the hook scene, which
+    # is also the first frame of the video)
+    Image.open(WORK / "s1.png").convert("RGB").save(OUT / "thumbnail.jpg", quality=92)
     if total > 59.5:
         raise RuntimeError(f"Short too long ({total:.1f}s)")
     desc = (data["description"].strip() + "\n\n"
@@ -754,6 +757,13 @@ def upload():
     vid = resp["id"]
     log("Uploaded: https://youtu.be/" + vid)
     (OUT / "youtube_id.txt").write_text(vid)
+    thumb = OUT / "thumbnail.jpg"
+    if thumb.exists():
+        try:
+            yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(thumb))).execute()
+            log("  thumbnail set")
+        except Exception as e:
+            log("  thumbnail not set (verify phone number on channel):", str(e)[:200])
     try:
         publish_pin(vid)
     except Exception as e:
