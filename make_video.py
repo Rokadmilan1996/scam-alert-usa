@@ -650,7 +650,75 @@ def build():
     save_history(history)
 
 
-# ----------------------------------------------------------------- 5. youtube
+# ----------------------------------------------------------------- 5. pinterest feed
+SITE = "https://rokadmilan1996.github.io/scam-alert-usa/"
+
+
+def slugify(t):
+    t = re.sub(r"#\w+", "", t).lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:60] or "scam-alert"
+
+
+def _esc(t):
+    return (str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def publish_pin(vid):
+    """A small page + a 2:3 Pin picture for every uploaded Short, and docs/feed.xml for
+    Pinterest's RSS auto-publish. Staged with git add so the workflow's commit includes it."""
+    meta = json.loads((OUT / "meta.json").read_text())
+    docs = ROOT / "docs"
+    title = re.sub(r"\s*#\w+", "", meta["title"]).strip()
+    slug = slugify(title)
+    d = docs / "a" / slug
+    d.mkdir(parents=True, exist_ok=True)
+    src = WORK / "s2.png" if (WORK / "s2.png").exists() else WORK / "s1.png"
+    im = Image.open(src).convert("RGB").crop((0, 150, 1080, 1770))       # 1080x1620 = 2:3
+    im.save(d / "pin.jpg", quality=88)
+    first = meta["description"].split("\n")[0][:300]
+    url = SITE + "a/" + slug + "/"
+    page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_esc(title)} | Scam Alert USA</title>
+<meta name="description" content="{_esc(first)}">
+<meta property="og:title" content="{_esc(title)}"><meta property="og:description" content="{_esc(first)}">
+<meta property="og:image" content="{url}pin.jpg"><meta property="og:url" content="{url}"><meta property="og:type" content="article">
+<meta name="twitter:card" content="summary_large_image">
+<style>body{{margin:0;font-family:system-ui,sans-serif;background:#0b1a38;color:#fff}}main{{max-width:560px;margin:auto;padding:20px}}
+h1{{font-size:26px}}a.b{{display:block;text-align:center;background:#1d63d8;color:#fff;padding:14px;border-radius:12px;font-weight:700;text-decoration:none;margin:12px 0}}
+.y{{position:relative;padding-top:177%}}.y iframe{{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:12px}}p{{line-height:1.5;color:#d5def0}}</style></head>
+<body><main><h1>{_esc(title)}</h1><div class="y"><iframe src="https://www.youtube.com/embed/{vid}" allowfullscreen title="{_esc(title)}"></iframe></div>
+<p>{_esc(first)}</p>
+<p>Got a scam text? Don't tap or reply. Forward it to 7726 (SPAM), report it at reportfraud.ftc.gov, then delete it.</p>
+<a class="b" href="{CHECKER_URL}">Check any text FREE with Scam Checker Pro</a>
+<a class="b" style="background:#e53935" href="https://www.youtube.com/@Scamalertusapro?sub_confirmation=1">Subscribe to Scam Alert USA</a>
+<p style="font-size:13px">The scam message shown is a made-up example. AI-assisted, fact-checked, for awareness only.</p></main></body></html>"""
+    (d / "index.html").write_text(page)
+    # feed: newest 30 items, kept in docs/items.json
+    items_file = docs / "items.json"
+    try:
+        items = json.loads(items_file.read_text())
+    except Exception:
+        items = []
+    items = [i for i in items if i["url"] != url]
+    items.insert(0, {"title": title, "url": url, "img": url + "pin.jpg", "desc": first,
+                     "date": time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())})
+    items = items[:30]
+    items_file.write_text(json.dumps(items, indent=1))
+    xml = ['<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>',
+           f"<title>Scam Alert USA</title><link>{SITE}</link><description>Daily scam alerts for American families: spot fake texts before you tap.</description><language>en</language>"]
+    for i in items:
+        xml.append(f"<item><title>{_esc(i['title'])}</title><link>{i['url']}</link><guid>{i['url']}</guid>"
+                   f"<pubDate>{i['date']}</pubDate><description>{_esc(i['desc'])}</description>"
+                   f"<enclosure url=\"{i['img']}\" type=\"image/jpeg\" length=\"0\"/>"
+                   f"<media:content url=\"{i['img']}\" medium=\"image\" type=\"image/jpeg\"/></item>")
+    xml.append("</channel></rss>")
+    (docs / "feed.xml").write_text("".join(xml))
+    subprocess.run(["git", "add", "docs"], cwd=ROOT)
+    log("  Pinterest feed item:", url)
+
+
+# ----------------------------------------------------------------- 5b. youtube
 def upload():
     if not ((ROOT / "UPLOAD_ON").exists() or os.getenv("AUTO_UPLOAD", "").lower() == "true"):
         log("Test phase (no UPLOAD_ON file) - video kept as a GitHub Release only, not uploaded")
@@ -677,6 +745,10 @@ def upload():
     vid = resp["id"]
     log("Uploaded: https://youtu.be/" + vid)
     (OUT / "youtube_id.txt").write_text(vid)
+    try:
+        publish_pin(vid)
+    except Exception as e:
+        log("  pinterest feed skipped:", e)
 
 
 if __name__ == "__main__":
