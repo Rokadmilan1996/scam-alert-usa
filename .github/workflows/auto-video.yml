@@ -1,0 +1,74 @@
+name: Scam Alert USA Auto Video
+
+on:
+  schedule:
+    # Runs every hour; gate.py decides if a Short is due (15:43 + 23:43 UTC)
+    - cron: "53 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scam-alert-usa
+  cancel-in-progress: false
+
+jobs:
+  make-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CHANNEL_NAME: "Scam Alert USA"
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is a video due?
+        run: |
+          git fetch -q --depth=1 origin main && git reset -q --hard origin/main
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "MODE=short" >> "$GITHUB_ENV"
+          else
+            python gate.py check
+          fi
+
+      - name: Install tools
+        if: env.MODE != 'skip'
+        run: |
+          pip install -q edge-tts requests pillow google-api-python-client google-auth
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Make the video
+        if: env.MODE != 'skip'
+        run: python make_video.py short
+
+      - name: Keep a copy as a GitHub Release
+        if: env.MODE != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="short-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" output/video.mp4 output/upload_text.txt --title "$(cat output/title.txt)" --notes-file output/upload_text.txt
+
+      - name: Upload to YouTube
+        if: env.MODE != 'skip'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python make_video.py upload
+
+      - name: Remember that this video is finished
+        if: env.MODE != 'skip' && github.event_name != 'workflow_dispatch'
+        run: python gate.py done short
+
+      - name: Save used topics and schedule (no repeats)
+        if: always() && env.MODE != 'skip'
+        run: |
+          git config user.name "scam-alert-usa-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add history.json schedule_state.json 2>/dev/null || git add history.json
+          T=$(head -c 60 output/title.txt 2>/dev/null || echo "run")
+          git commit -m "Used topic: $T" || echo "nothing to commit"
+          git pull --rebase origin main || true
+          git push

@@ -1,0 +1,677 @@
+"""Scam Alert USA - automatic scam-awareness YouTube Shorts.
+
+  1. Gemini writes ONE realistic (made-up) scam text and its 3 red flags, as JSON
+  2. A second Gemini pass fact-checks every claim; anything but a style note blocks the video
+  3. Edge TTS records the voice with word timings
+  4. Every scene is drawn here (phone mock-up, red flags, what to do, Scam Checker Pro)
+  5. ffmpeg joins the scenes, adds captions and generated music; upload via the YouTube API
+
+  python make_video.py short     -> output/video.mp4 + output/meta.json
+  python make_video.py upload    -> uploads output/video.mp4 to the channel
+  TEST_MODE=1 python make_video.py short   -> offline test (no APIs)
+"""
+import asyncio
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import requests
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "output"
+WORK = ROOT / "work"
+HISTORY_FILE = ROOT / "history.json"
+
+CHANNEL_NAME = os.getenv("CHANNEL_NAME", "Scam Alert USA")
+CHECKER_URL = "https://rokadmilan1996.github.io/scam-checker/"
+VOICE = os.getenv("TTS_VOICE", "en-US-AndrewNeural")
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODELS = [m for m in [
+    os.getenv("GEMINI_MODEL", "").strip(),
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+] if m]
+TEST_MODE = os.getenv("TEST_MODE") == "1"
+W, H, FPS = 1080, 1920, 30
+
+NAVY, NAVY2 = (8, 18, 40), (16, 38, 82)
+RED, AMBER, GREEN, WHITE = (229, 57, 53), (255, 179, 0), (46, 186, 110), (255, 255, 255)
+GREY = (170, 182, 205)
+FONT_DIRS = ["/usr/share/fonts/opentype/inter/", str(ROOT / "fonts") + "/"]
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def run(cmd):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"command failed: {' '.join(map(str, cmd))[:300]}\n{r.stderr[-1500:]}")
+    return r.stdout
+
+
+# ----------------------------------------------------------------- fonts
+WEIGHT_FALLBACK = {"Black": "DejaVuSans-Bold.ttf", "ExtraBold": "DejaVuSans-Bold.ttf",
+                   "Bold": "DejaVuSans-Bold.ttf", "SemiBold": "DejaVuSans-Bold.ttf",
+                   "Medium": "DejaVuSans.ttf", "Regular": "DejaVuSans.ttf"}
+_FONT_CACHE = {}
+
+
+def font(weight, size):
+    key = (weight, size)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    for d in FONT_DIRS:
+        for name in (f"Inter-{weight}.otf", f"Inter-{weight}.ttf"):
+            p = Path(d) / name
+            if p.exists():
+                _FONT_CACHE[key] = ImageFont.truetype(str(p), size)
+                return _FONT_CACHE[key]
+    p = Path("/usr/share/fonts/truetype/dejavu") / WEIGHT_FALLBACK[weight]
+    _FONT_CACHE[key] = ImageFont.truetype(str(p), int(size * 0.92))
+    return _FONT_CACHE[key]
+
+
+def get_inter():
+    """Inter font (OFL) for the runner; falls back to DejaVu if the download fails."""
+    if Path(FONT_DIRS[0] + "Inter-Black.otf").exists() or TEST_MODE:
+        return
+    fdir = ROOT / "fonts"
+    fdir.mkdir(exist_ok=True)
+    base = "https://github.com/rsms/inter/raw/v3.19/docs/font-files/"
+    for w in ["Black", "ExtraBold", "Bold", "SemiBold", "Medium", "Regular"]:
+        dst = fdir / f"Inter-{w}.otf"
+        if dst.exists():
+            continue
+        try:
+            r = requests.get(base + f"Inter-{w}.otf", timeout=60)
+            if r.ok and len(r.content) > 50000:
+                dst.write_bytes(r.content)
+        except requests.RequestException as e:
+            log("  font download failed, using DejaVu:", e)
+            return
+
+
+# ----------------------------------------------------------------- history
+def load_history():
+    try:
+        return json.loads(HISTORY_FILE.read_text())
+    except Exception:
+        return []
+
+
+def save_history(items):
+    HISTORY_FILE.write_text(json.dumps(items[-1000:], indent=1))
+
+
+# ----------------------------------------------------------------- 1. script
+def gemini(prompt, temperature=0.9, rounds=3):
+    for rnd in range(1, rounds + 1):
+        try:
+            return _gemini_once(prompt, temperature)
+        except RuntimeError as e:
+            if rnd == rounds:
+                raise
+            log(f"  {e} - waiting {60 * rnd} s ({rnd}/{rounds - 1})")
+            time.sleep(60 * rnd)
+
+
+def _gemini_once(prompt, temperature):
+    last_err = None
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        body = {"contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
+        for _ in range(2):
+            try:
+                r = requests.post(url, json=body, timeout=75, headers={"x-goog-api-key": GEMINI_KEY})
+                if r.status_code in (400, 403, 404, 429):
+                    last_err = f"{model}: {r.status_code} {r.text[:150]}"
+                    log("  Gemini", last_err)
+                    break
+                if r.status_code in (500, 503):
+                    last_err = f"{model}: {r.status_code}"
+                    time.sleep(15)
+                    continue
+                r.raise_for_status()
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                text = re.sub(r"^```(json)?|```$", "", text.strip()).strip()
+                log("Gemini model used:", model)
+                return json.loads(text)
+            except (ValueError, KeyError) as e:
+                last_err = f"{model}: bad answer {e}"
+            except requests.RequestException as e:
+                last_err = f"{model}: {type(e).__name__}"
+                break
+    raise RuntimeError("Gemini failed. Last error: " + str(last_err))
+
+
+SCAM_TYPES = [
+    "fake USPS / UPS / FedEx package redelivery fee text",
+    "fake bank fraud alert text asking to verify a login (Chase, Wells Fargo, Bank of America...)",
+    "fake unpaid toll text (E-ZPass, SunPass, state toll agency)",
+    "fake Amazon order or account-locked text",
+    "IRS or tax refund scam text or email",
+    "grandparent / family emergency 'new number' text asking for money",
+    "fake job offer by text (task job, $300 a day, move to WhatsApp or Telegram)",
+    "fake prize or gift card winner text (Walmart, Costco, Target)",
+    "Social Security or Medicare benefit scam text",
+    "fake Apple ID / iCloud locked text",
+    "fake PayPal or Venmo payment received / refund text",
+    "fake Netflix or streaming subscription payment failed text",
+    "wrong-number 'Hi, is this Sarah?' romance / crypto investment opener",
+    "fake utility shut-off text (electric or water bill)",
+    "fake Zelle 'reverse a payment' bank text",
+    "fake DMV / driver license or traffic ticket fine text",
+    "fake student loan forgiveness text",
+    "fake car warranty expiring text",
+    "fake package from customs needing a fee",
+    "fake 'your Microsoft / Norton subscription renewed' refund email",
+]
+
+ALLOWED_STEPS_NOTE = ("The video ALWAYS ends with these fixed, true steps (do not repeat them in your text): "
+                      "don't tap or reply; forward the scam text to 7726 (SPAM); report it at "
+                      "reportfraud.ftc.gov; delete it.")
+
+
+def write_script(history):
+    recent = [h.get("type", "") for h in history[-12:]]
+    choices = [t for t in SCAM_TYPES if t not in recent] or SCAM_TYPES
+    stype = random.choice(choices)
+    used = "; ".join(h.get("title", "") for h in history[-40:]) or "none yet"
+    for attempt in range(1, 4):
+        data = _write_script(stype, used)
+        problems = validate(data)
+        if problems:
+            log(f"  draft {attempt} not usable: {problems}")
+            continue
+        notes = fact_check(data)
+        if notes is None:
+            data["type"] = stype
+            return data
+        log(f"  draft {attempt} failed the fact-check: {notes}")
+    raise RuntimeError("Three drafts failed the checks - no video this time")
+
+
+def _write_script(stype, used):
+    prompt = f"""You write ONE YouTube Short for "{CHANNEL_NAME}", a channel that teaches American adults, parents and grandparents to spot scams.
+
+THIS VIDEO: {stype}.
+Already made (do not repeat the same message): {used}
+
+Make up ONE realistic but FICTIONAL scam message of this kind, like the ones people in the USA really get.
+Rules for the fake message:
+- 120 to 190 characters, plain SMS style, can name the real brand it pretends to be (USPS, Chase, IRS...).
+- If it has a link, invent a look-alike address and write it "defanged" with [.] before the ending, e.g. "usps-redeliver-help[.]com" - never a real working address, never the brand's real domain.
+- No real phone numbers: if a number is needed use 555-01xx style.
+Then give exactly 3 red flags that a viewer can SEE in that message.
+
+Accuracy: every statement must be true according to official US sources (FTC, FBI IC3, USPS, IRS, SSA, the named company's own security pages). Do not invent statistics, dollar amounts lost, dates or quotes. Say "often" / "usually" instead of "never" unless the official source says never.
+{ALLOWED_STEPS_NOTE}
+
+Return JSON only:
+{{
+ "title": "catchy YouTube title, max 70 chars, ends with #shorts",
+ "hook": "on-screen hook, max 34 chars, e.g. Got this USPS text?",
+ "hook_voice": "one spoken sentence, max 18 words, ending with: don't tap that link.",
+ "sender": "what the phone shows as sender, e.g. +1 (555) 013-2291 or an email address",
+ "message": "the fake scam message",
+ "message_voice": "one short spoken sentence introducing the message, max 14 words",
+ "flags": [
+   {{"head": "max 30 chars", "highlight": "EXACT short piece (1-5 words) copied from message", "sub": "max 85 chars, plain English", "voice": "1-2 spoken sentences, max 30 words"}},
+   {{"head": "...", "highlight": "...", "sub": "...", "voice": "..."}},
+   {{"head": "...", "highlight": "...", "sub": "...", "voice": "..."}}
+ ],
+ "description": "2-3 helpful sentences about this scam, then 'Sources: <1-3 official sources such as ftc.gov or usps.com pages>'",
+ "tags": ["8-12 short tags"]
+}}"""
+    if TEST_MODE:
+        return fake_script()
+    return gemini(prompt, temperature=0.95)
+
+
+def validate(d):
+    try:
+        msg = d["message"]
+        if not (80 <= len(msg) <= 230):
+            return "message length"
+        if len(d["hook"]) > 40 or len(d["flags"]) != 3:
+            return "hook/flags size"
+        for f in d["flags"]:
+            if f["highlight"] not in msg:
+                return f"highlight '{f['highlight']}' not in message"
+            if len(f["head"]) > 34 or len(f["sub"]) > 100:
+                return "flag text too long"
+        links = re.findall(r"[a-z0-9-]+(?:\.|\[\.\])[a-z]{2,}", msg, re.I)
+        for l in links:
+            if "[.]" not in l:
+                return f"link not defanged: {l}"
+        if re.search(r"\b(?!555)\d{3}[-. )]+\d{3}[-. ]\d{4}\b", msg + d.get("sender", "")):
+            if not re.search(r"555[-. ]?01\d\d", msg + d.get("sender", "")):
+                return "real-looking phone number"
+        return None
+    except (KeyError, TypeError) as e:
+        return f"missing field {e}"
+
+
+def fact_check(data):
+    """None = OK. Otherwise a list of problems; any note except pure style blocks the video."""
+    if TEST_MODE:
+        return None
+    claims = {k: data.get(k) for k in ("title", "hook", "hook_voice", "message_voice", "flags", "description")}
+    prompt = f"""You are a strict fact-checker for a US consumer-protection channel.
+Check every factual claim in this Short script about a scam (the scam message itself is fictional on purpose and is NOT a claim).
+Compare with official guidance from the FTC, FBI IC3, USPS, IRS, SSA, FCC and the named companies' own security pages.
+Flag: wrong facts, invented statistics or numbers, absolute words ("never", "always") that official sources do not support, advice that could hurt someone, or anything misleading.
+Do NOT flag style or wording preferences.
+
+SCRIPT:
+{json.dumps(claims, ensure_ascii=False, indent=1)}
+
+Return JSON only: {{"ok": true or false, "problems": ["..."], "style_only": true if every problem is only about style}}"""
+    try:
+        r = gemini(prompt, temperature=0.1)
+    except RuntimeError as e:
+        return [f"fact-check unavailable: {e}"]
+    if isinstance(r, list):
+        r = r[0] if r and isinstance(r[0], dict) else {}
+    if not isinstance(r, dict) or "ok" not in r:
+        return ["fact-check answer unreadable"]
+    if r.get("ok") or r.get("style_only"):
+        return None
+    return r.get("problems") or ["not ok"]
+
+
+def fake_script():
+    return {
+        "title": "This USPS text is a SCAM #shorts",
+        "hook": "Got this USPS text?",
+        "hook_voice": "Got a text saying your USPS package is on hold? Don't tap that link.",
+        "sender": "+1 (555) 013-2291",
+        "message": "USPS: Your package is on hold due to an incomplete address. Pay a $1.99 redelivery fee within 24 hours: usps-redeliver-help[.]com",
+        "message_voice": "Here is the text. It looks real. It is not.",
+        "flags": [
+            {"head": "The link is NOT usps.com", "highlight": "usps-redeliver-help[.]com",
+             "sub": "Real USPS links end in usps.com. This one is a look-alike site.",
+             "voice": "First, look at the link. It is not usps dot com. It's a copycat site."},
+            {"head": "A tiny $1.99 fee", "highlight": "$1.99",
+             "sub": "The fee is bait. The page wants your full card number.",
+             "voice": "Second, the tiny fee. It's bait to get your full card details."},
+            {"head": "Rush: within 24 hours", "highlight": "within 24 hours",
+             "sub": "Pressure stops you from thinking. Slow down and check.",
+             "voice": "Third, the rush. A short deadline is there to stop you from thinking."}],
+        "description": "Fake USPS redelivery texts ask for a small fee to steal card details.\nSources: usps.com, ftc.gov",
+        "tags": ["scam alert", "usps scam", "text scam"],
+    }
+
+
+# ----------------------------------------------------------------- 2. drawing
+def wrap(d, text, f, maxw):
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        t = (cur + " " + w).strip()
+        if d.textlength(t, font=f) <= maxw:
+            cur = t
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+    lines.append(cur)
+    return lines
+
+
+def bg():
+    im = Image.new("RGB", (W, H), NAVY)
+    d = ImageDraw.Draw(im)
+    for y in range(H):
+        t = y / H
+        d.line([(0, y), (W, y)], fill=tuple(int(NAVY[i] * (1 - t) + NAVY2[i] * t) for i in range(3)))
+    d.rounded_rectangle([60, 70, W - 60, 170], 28, fill=(12, 28, 62), outline=(60, 90, 150), width=3)
+    d.text((W // 2, 120), "SCAM ALERT USA", font=font("ExtraBold", 46), fill=AMBER, anchor="mm")
+    d.text((W // 2, H - 60), "AI-made explainer · for awareness only", font=font("Medium", 28), fill=GREY, anchor="mm")
+    return im, d
+
+
+def block(d, y, text, f, fill, maxw=920, gap=14, hl_line=False):
+    for ln in wrap(d, text, f, maxw):
+        if hl_line:
+            bw = d.textlength(ln, font=f)
+            d.rounded_rectangle([W / 2 - bw / 2 - 18, y - 8, W / 2 + bw / 2 + 18, y + f.size + 14], 14, fill=RED)
+        d.text((W // 2, y), ln, font=f, fill=fill, anchor="ma")
+        y += f.size + gap
+    return y
+
+
+def fit_font(d, text, weight, size, maxw, max_lines):
+    while size > 30:
+        f = font(weight, size)
+        if len(wrap(d, text, f, maxw)) <= max_lines:
+            return f
+        size -= 4
+    return font(weight, size)
+
+
+def phone(im, sender, msg, highlight=None):
+    d = ImageDraw.Draw(im)
+    x0, y0, x1 = 150, 470, 930
+    f = font("Medium", 38)
+    lines = wrap(d, msg, f, 600)
+    if len(lines) > 7:
+        f = font("Medium", 33)
+        lines = wrap(d, msg, f, 620)
+    lh = f.size + 14
+    bh = len(lines) * lh + 50
+    y1 = y0 + 160 + bh + 70
+    d.rounded_rectangle([x0, y0, x1, y1], 60, fill=(18, 18, 22), outline=(80, 90, 110), width=6)
+    d.rounded_rectangle([x0 + 22, y0 + 22, x1 - 22, y1 - 22], 44, fill=(242, 244, 248))
+    d.text((W // 2, y0 + 70), sender[:34], font=font("SemiBold", 30), fill=(60, 66, 80), anchor="mm")
+    d.text((W // 2, y0 + 108), "Text Message · Today", font=font("Regular", 24), fill=(130, 136, 150), anchor="mm")
+    bx0, by0 = x0 + 50, y0 + 150
+    d.rounded_rectangle([bx0, by0, bx0 + 680, by0 + bh], 34, fill=(225, 228, 235))
+    # highlight: mark the characters of `highlight`, even when it runs over two lines
+    flat = " ".join(lines)
+    hs = flat.find(" ".join((highlight or "").split())) if highlight else -1
+    he = hs + len(" ".join(highlight.split())) if hs >= 0 else -1
+    y, pos = by0 + 25, 0
+    for ln in lines:
+        a, b = max(hs, pos), min(he, pos + len(ln))
+        if hs >= 0 and a < b:
+            hx = bx0 + 30 + d.textlength(ln[:a - pos], font=f)
+            hw = d.textlength(ln[a - pos:b - pos], font=f)
+            d.rounded_rectangle([hx - 6, y - 4, hx + hw + 6, y + f.size + 8],
+                                8, fill=(255, 205, 205), outline=RED, width=4)
+        d.text((bx0 + 30, y), ln, font=f, fill=(25, 28, 36))
+        y += lh
+        pos += len(ln) + 1
+    return y1
+
+
+def draw_scenes(data):
+    scenes = []
+    # 1 hook
+    im, d = bg()
+    block(d, 520, data["hook"], fit_font(d, data["hook"], "Black", 104, 940, 2), WHITE)
+    block(d, 860, "DON'T tap the link.", font("Black", 92), WHITE, hl_line=True)
+    block(d, 1120, "Here's how to spot it", font("SemiBold", 48), GREY)
+    scenes.append(im)
+    # 2 the message
+    im, d = bg()
+    block(d, 270, "The fake text:", font("ExtraBold", 64), WHITE)
+    yb = phone(im, data["sender"], data["message"])
+    block(d, yb + 70, "It looks real. It isn't.", font("Bold", 58), AMBER)
+    scenes.append(im)
+    # 3-5 red flags
+    for i, fl in enumerate(data["flags"], 1):
+        im, d = bg()
+        d.rounded_rectangle([W / 2 - 230, 220, W / 2 + 230, 310], 45, fill=RED)
+        d.text((W // 2, 265), f"RED FLAG #{i}", font=font("ExtraBold", 50), fill=WHITE, anchor="mm")
+        block(d, 345, fl["head"], fit_font(d, fl["head"], "Black", 66, 960, 1), WHITE)
+        yb = phone(im, data["sender"], data["message"], highlight=fl["highlight"])
+        block(d, yb + 60, fl["sub"], font("SemiBold", 48), WHITE, maxw=900)
+        scenes.append(im)
+    # 6 what to do (fixed, true steps)
+    im, d = bg()
+    block(d, 300, "What to do", font("Black", 96), WHITE)
+    steps = ["Don't tap. Don't reply.", "Forward it to 7726 (SPAM).", "Report at reportfraud.ftc.gov", "Delete it."]
+    y = 560
+    for n, s in enumerate(steps, 1):
+        d.ellipse([110, y, 210, y + 100], fill=GREEN)
+        d.text((160, y + 50), str(n), font=font("Black", 56), fill=WHITE, anchor="mm")
+        for k, ln in enumerate(wrap(d, s, font("Bold", 56), 730)):
+            d.text((250, y + 18 + k * 66), ln, font=font("Bold", 56), fill=WHITE)
+        y += 210
+    scenes.append(im)
+    # 7 call to action
+    im, d = bg()
+    block(d, 420, "Not sure about a text?", font("Black", 84), WHITE)
+    d.rounded_rectangle([110, 760, W - 110, 1140], 40, fill=WHITE)
+    d.text((W // 2, 860), "Scam Checker Pro", font=font("Black", 72), fill=NAVY, anchor="mm")
+    d.text((W // 2, 960), "Paste any text → see the risk", font=font("SemiBold", 46), fill=(60, 70, 95), anchor="mm")
+    d.text((W // 2, 1050), "Free · link on our channel page", font=font("Bold", 46), fill=GREEN, anchor="mm")
+    block(d, 1300, "Subscribe for a new scam alert every day", font("ExtraBold", 56), AMBER)
+    scenes.append(im)
+    return scenes
+
+
+def voice_lines(data):
+    return ([data["hook_voice"], data["message_voice"]] + [f["voice"] for f in data["flags"]] + [
+        "Here's what to do. Don't tap it, and don't reply. Forward the text to 7726. "
+        "Report it at report fraud dot F T C dot gov. Then delete it.",
+        "Not sure about a message? Check it free with Scam Checker Pro. The link is on our channel page. "
+        "Subscribe for a new scam alert every day."])
+
+
+# ----------------------------------------------------------------- 3. voice
+async def _tts(text, path, rate):
+    import edge_tts
+    try:
+        com = edge_tts.Communicate(text, VOICE, rate=rate, boundary="WordBoundary")
+    except TypeError:
+        com = edge_tts.Communicate(text, VOICE, rate=rate)
+    timings = []
+    with open(path, "wb") as f:
+        async for chunk in com.stream():
+            if chunk["type"] == "audio":
+                f.write(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                s = chunk["offset"] / 1e7
+                timings.append((s, s + chunk["duration"] / 1e7, chunk.get("text", "")))
+    return timings
+
+
+def make_voice(text, path):
+    if TEST_MODE:
+        dur = max(2.0, len(text.split()) / 2.6)
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=frequency=330:duration={dur}", "-q:a", "4", path])
+        words = text.split()
+        step = dur / len(words)
+        return [(i * step, (i + 1) * step, w) for i, w in enumerate(words)]
+    global VOICE
+    backups = [VOICE, VOICE, "en-US-ChristopherNeural", "en-US-GuyNeural", VOICE, "en-US-BrianNeural"]
+    for attempt, v in enumerate(backups):
+        try:
+            VOICE = v
+            t = asyncio.run(_tts(text, path, "+6%"))
+            if Path(path).exists() and Path(path).stat().st_size > 1000:
+                VOICE = backups[0]
+                return t
+        except Exception as e:
+            log(f"  tts error ({v}):", str(e)[:120])
+        time.sleep(min(15 * (attempt + 1), 60))
+    raise RuntimeError("Voice generation failed")
+
+
+def duration(path):
+    return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                      "-of", "default=nw=1:nk=1", path]).strip())
+
+
+# ----------------------------------------------------------------- 4. video
+def caption_chunks(timings, text):
+    words = [t[2] for t in timings] if timings and all(t[2] for t in timings) else text.split()
+    if len(words) != len(timings):
+        words = text.split()[:len(timings)]
+    chunks, cur = [], []
+    for i, (s, e, _) in enumerate(timings[:len(words)]):
+        cur.append((words[i], s, e))
+        if len(cur) == 3 or re.search(r"[.,!?]$", words[i]):
+            chunks.append(cur)
+            cur = []
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def caption_png(chunk, dst):
+    im = Image.new("RGBA", (W, 200), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    f = font("Black", 64)
+    text = " ".join(w for w, _, _ in chunk).upper()
+    tw = d.textlength(text, font=f)
+    if tw > 980:
+        f = font("Black", int(64 * 980 / tw))
+        tw = d.textlength(text, font=f)
+    d.rounded_rectangle([W / 2 - tw / 2 - 26, 40, W / 2 + tw / 2 + 26, 160], 26, fill=(0, 0, 0, 170))
+    d.text((W // 2, 100), text, font=f, fill=AMBER, anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
+    im.save(dst)
+
+
+def scene_clip(img_path, audio, timings, text, dst, idx):
+    dur = duration(audio) + 0.35
+    chunks = caption_chunks(timings, text)
+    inputs = ["-framerate", str(FPS), "-i", img_path]
+    filt = "[0:v]format=yuv420p,loop=-1:1,trim=duration=%.3f,setpts=PTS-STARTPTS,fade=t=in:st=0:d=0.25[b0]" % dur
+    last = "b0"
+    for k, ch in enumerate(chunks):
+        png = WORK / f"cap{idx}_{k}.png"
+        caption_png(ch, png)
+        inputs += ["-i", png]
+        s = ch[0][1]
+        e = chunks[k + 1][0][1] if k + 1 < len(chunks) else ch[-1][2] + 0.3
+        filt += f";[{last}][{k + 1}:v]overlay=0:1560:enable='between(t,{s:.3f},{e:.3f})'[b{k + 1}]"
+        last = f"b{k + 1}"
+    tmp = str(dst) + ".tmp.mp4"
+    run(["ffmpeg", "-y", *inputs, "-i", audio, "-filter_complex", filt, "-map", f"[{last}]",
+         "-map", f"{len(chunks) + 1}:a", "-af", "apad", "-t", f"{dur:.3f}", "-r", str(FPS),
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", tmp])
+    os.replace(tmp, dst)
+
+
+MUSIC = dict(ch=[[220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66], [164.81, 207.65, 246.94]],
+             step=4, seg=4.0, kick=1.0)
+
+
+def _chord_note(ch, i, seg):
+    e = str(ch[3][i])
+    for k in (2, 1, 0):
+        e = f"if(eq(mod(floor(t/{seg}),4),{k}),{ch[k][i]},{e})"
+    return e
+
+
+def make_music(dur, out):
+    m = MUSIC
+    n = [_chord_note(m["ch"], i, m["seg"]) for i in range(3)]
+    idx = f"mod(floor(t*{m['step']}),4)"
+    arp_f = f"if(eq({idx},0),{n[0]},if(eq({idx},2),{n[2]},{n[1]}))*2"
+    arp = f"0.30*exp(-7*mod(t,1/{m['step']}))*(sin(2*PI*({arp_f})*t)+0.3*sin(4*PI*({arp_f})*t))"
+    pad = "0.10*(" + "+".join(f"sin(2*PI*({x})*t)+0.33*sin(6*PI*({x})*t)" for x in n) + ")"
+    kick = m["kick"]
+    bass = f"0.28*sin(2*PI*({n[0]})/4*t)*(0.6+0.4*(1-exp(-4*mod(t,{kick}))))"
+    kk = f"0.55*sin(2*PI*(45+90*exp(-30*mod(t,{kick})))*mod(t,{kick}))*exp(-9*mod(t,{kick}))"
+    e = f"{arp}+{pad}+{bass}+{kk}"
+    run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc='{e}':s=44100:d={dur}",
+         "-af", f"highpass=f=35,lowpass=f=6000,afade=t=in:d=1.5,afade=t=out:st={max(0, dur - 2.5)}:d=2.5,loudnorm=I=-20:TP=-2",
+         "-ac", "2", "-ar", "44100", out])
+
+
+def add_music(joined, final):
+    music = WORK / "music.wav"
+    try:
+        make_music(round(duration(joined) + 0.5, 2), str(music))
+    except Exception as e:
+        log("music skipped:", e)
+        run(["ffmpeg", "-y", "-i", joined, "-c", "copy", "-movflags", "+faststart", final])
+        return
+    run(["ffmpeg", "-y", "-i", joined, "-i", music, "-filter_complex",
+         "[1:a]volume=0.35,aresample=44100[m];[0:a]asplit=2[v][vs];"
+         "[m][vs]sidechaincompress=threshold=0.03:ratio=4:attack=40:release=600[md];"
+         "[v][md]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]",
+         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+         "-movflags", "+faststart", final])
+
+
+def build():
+    OUT.mkdir(exist_ok=True)
+    WORK.mkdir(exist_ok=True)
+    get_inter()
+    history = load_history()
+    data = write_script(history)
+    log("Title:", data["title"])
+    scenes = draw_scenes(data)
+    lines = voice_lines(data)
+    clips = []
+    for i, (im, text) in enumerate(zip(scenes, lines), 1):
+        png = WORK / f"s{i}.png"
+        im.save(png)
+        audio = WORK / f"v{i}.mp3"
+        timings = make_voice(text, audio)
+        clip = WORK / f"c{i}.mp4"
+        scene_clip(png, audio, timings, text, clip, i)
+        clips.append(clip)
+        log(f"  scene {i} done ({duration(clip):.1f}s)")
+    (WORK / "list.txt").write_text("".join(f"file '{c}'\n" for c in clips))
+    joined = WORK / "joined.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", WORK / "list.txt", "-c", "copy", joined])
+    add_music(joined, OUT / "video.mp4")
+    total = duration(OUT / "video.mp4")
+    log(f"Video ready: {total:.1f}s")
+    if total > 59.5:
+        raise RuntimeError(f"Short too long ({total:.1f}s)")
+    desc = (data["description"].strip() + "\n\n"
+            "Not sure about a text? Check it free with Scam Checker Pro: " + CHECKER_URL + "\n"
+            "(The link is also on our channel page.)\n\n"
+            "If you get a scam text: don't tap or reply, forward it to 7726 (SPAM), "
+            "report it at reportfraud.ftc.gov, then delete it.\n\n"
+            "The scam message in this video is a made-up example. This video is AI-assisted and "
+            "fact-checked, for awareness only. Not affiliated with any company or agency named.\n\n"
+            "Subscribe for a new scam alert every day.\n#scamalert #scams #shorts")
+    title = data["title"] if "#shorts" in data["title"].lower() else data["title"][:60] + " #shorts"
+    meta = {"title": title[:100], "description": desc[:4900], "tags": data.get("tags", [])[:15]}
+    (OUT / "meta.json").write_text(json.dumps(meta, indent=1))
+    (OUT / "title.txt").write_text(meta["title"])
+    (OUT / "upload_text.txt").write_text(meta["title"] + "\n\n" + meta["description"])
+    history.append({"title": data["title"], "type": data.get("type", ""), "message": data["message"][:120],
+                    "date": time.strftime("%Y-%m-%d")})
+    save_history(history)
+
+
+# ----------------------------------------------------------------- 5. youtube
+def upload():
+    if not ((ROOT / "UPLOAD_ON").exists() or os.getenv("AUTO_UPLOAD", "").lower() == "true"):
+        log("Test phase (no UPLOAD_ON file) - video kept as a GitHub Release only, not uploaded")
+        return
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build as gbuild
+    from googleapiclient.http import MediaFileUpload
+    creds = Credentials(None, refresh_token=os.environ["YT_REFRESH_TOKEN"],
+                        client_id=os.environ["YT_CLIENT_ID"], client_secret=os.environ["YT_CLIENT_SECRET"],
+                        token_uri="https://oauth2.googleapis.com/token",
+                        scopes=["https://www.googleapis.com/auth/youtube.upload"])
+    yt = gbuild("youtube", "v3", credentials=creds)
+    meta = json.loads((OUT / "meta.json").read_text())
+    body = {"snippet": {"title": meta["title"], "description": meta["description"], "tags": meta["tags"],
+                        "categoryId": "27", "defaultLanguage": "en", "defaultAudioLanguage": "en"},
+            "status": {"privacyStatus": os.getenv("YT_PRIVACY", "public"), "selfDeclaredMadeForKids": False,
+                       "containsSyntheticMedia": True}}
+    req = yt.videos().insert(part="snippet,status", body=body,
+                             media_body=MediaFileUpload(str(OUT / "video.mp4"), resumable=True,
+                                                        chunksize=8 * 1024 * 1024))
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk(num_retries=8)
+    vid = resp["id"]
+    log("Uploaded: https://youtu.be/" + vid)
+    (OUT / "youtube_id.txt").write_text(vid)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "short"
+    if cmd == "short":
+        if not TEST_MODE and not GEMINI_KEY:
+            sys.exit("GEMINI_API_KEY secret is missing")
+        build()
+    elif cmd == "upload":
+        upload()
+    else:
+        sys.exit(__doc__)
