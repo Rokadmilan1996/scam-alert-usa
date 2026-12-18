@@ -731,6 +731,55 @@ h1{{font-size:26px}}a.b{{display:block;text-align:center;background:#1d63d8;colo
     log("  Pinterest feed item:", url)
 
 
+# ----------------------------------------------------------------- 5a. bluesky
+BSKY_HANDLE = os.getenv("BSKY_HANDLE", "scamalertusa.bsky.social")
+
+
+def bluesky_post(vid):
+    """One post per uploaded Short: short warning text, a clickable Scam Checker link and a
+    link card to the YouTube Short with the Pin picture. Needs the BSKY_APP_PASSWORD secret."""
+    pw = os.getenv("BSKY_APP_PASSWORD", "").strip()
+    if not pw:
+        log("  bluesky skipped (no BSKY_APP_PASSWORD)")
+        return
+    from datetime import datetime, timezone
+    api = "https://bsky.social/xrpc/"
+    r = requests.post(api + "com.atproto.server.createSession",
+                      json={"identifier": BSKY_HANDLE, "password": pw}, timeout=30)
+    r.raise_for_status()
+    sess = r.json()
+    auth = {"Authorization": "Bearer " + sess["accessJwt"]}
+    meta = json.loads((OUT / "meta.json").read_text())
+    title = re.sub(r"\s*#\w+", "", meta["title"]).strip()
+    first = re.split(r"(?<=[.!?])\s", meta["description"].split("\n")[0])[0][:180]
+    link_txt = "rokadmilan1996.github.io/scam-checker"
+    text = f"\u26a0\ufe0f {title}\n\n{first}\n\nNot sure about a text? Check it free: {link_txt}"
+    b = text.encode("utf-8")
+    start = b.index(link_txt.encode("utf-8"))
+    facets = [{"index": {"byteStart": start, "byteEnd": start + len(link_txt.encode("utf-8"))},
+               "features": [{"$type": "app.bsky.richtext.facet#link", "uri": CHECKER_URL}]}]
+    embed = {"$type": "app.bsky.embed.external",
+             "external": {"uri": f"https://youtube.com/shorts/{vid}", "title": title[:300],
+                          "description": "Watch the 40-second scam alert on YouTube - Scam Alert USA"}}
+    pin = ROOT / "docs" / "a" / slugify(title) / "pin.jpg"
+    if pin.exists():
+        import io
+        im = Image.open(pin).convert("RGB")
+        im.thumbnail((800, 1200))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=82)
+        up = requests.post(api + "com.atproto.repo.uploadBlob", data=buf.getvalue(), timeout=60,
+                           headers={**auth, "Content-Type": "image/jpeg"})
+        if up.ok:
+            embed["external"]["thumb"] = up.json()["blob"]
+    record = {"$type": "app.bsky.feed.post", "text": text, "facets": facets, "embed": embed, "langs": ["en"],
+              "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+    r = requests.post(api + "com.atproto.repo.createRecord", headers=auth, timeout=30,
+                      json={"repo": sess["did"], "collection": "app.bsky.feed.post", "record": record})
+    r.raise_for_status()
+    log("  bluesky posted:", r.json().get("uri", ""))
+
+
 # ----------------------------------------------------------------- 5b. youtube
 def upload():
     if not ((ROOT / "UPLOAD_ON").exists() or os.getenv("AUTO_UPLOAD", "").lower() == "true"):
@@ -769,6 +818,10 @@ def upload():
         publish_pin(vid)
     except Exception as e:
         log("  pinterest feed skipped:", e)
+    try:
+        bluesky_post(vid)
+    except Exception as e:
+        log("  bluesky skipped:", str(e)[:200])
 
 
 if __name__ == "__main__":
