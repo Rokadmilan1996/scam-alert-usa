@@ -25,7 +25,7 @@ PLANS = {
     "short": {"slots": [(None, 15, 43), (None, 23, 43)], "window_h": 6, "min_gap_h": 3, "max_tries": 3},
 }
 # planned times before this moment are never made up
-SLOTS_FROM = datetime(2026, 12, 18, 0, 0, tzinfo=timezone.utc)
+SLOTS_FROM = datetime(2026, 12, 18, 8, 0, tzinfo=timezone.utc)
 ORDER = ["short"]
 KEEP = 60                          # remember this many times per list
 
