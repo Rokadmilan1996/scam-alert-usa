@@ -189,8 +189,9 @@ def write_script(history):
     choices = [t for t in SCAM_TYPES if t not in recent] or SCAM_TYPES
     stype = random.choice(choices)
     used = "; ".join(h.get("title", "") for h in history[-40:]) or "none yet"
+    fix = ""
     for attempt in range(1, 4):
-        data = _write_script(stype, used)
+        data = _write_script(stype, used, fix)
         problems = validate(data)
         if problems:
             log(f"  draft {attempt} not usable: {problems}")
@@ -200,10 +201,12 @@ def write_script(history):
             data["type"] = stype
             return data
         log(f"  draft {attempt} failed the fact-check: {notes}")
+        fix = ("\nA fact-checker rejected your last draft for these reasons - avoid them completely this time:\n- "
+               + "\n- ".join(str(n)[:300] for n in notes[:5]) + "\n")
     raise RuntimeError("Three drafts failed the checks - no video this time")
 
 
-def _write_script(stype, used):
+def _write_script(stype, used, fix=""):
     prompt = f"""You write ONE YouTube Short for "{CHANNEL_NAME}", a channel that teaches American adults, parents and grandparents to spot scams.
 
 THIS VIDEO: {stype}.
@@ -216,8 +219,9 @@ Rules for the fake message:
 - No real phone numbers: if a number is needed use 555-01xx style.
 Then give exactly 3 red flags that a viewer can SEE in that message.
 
-Accuracy: every statement must be true according to official US sources (FTC, FBI IC3, USPS, IRS, SSA, the named company's own security pages). Do not invent statistics, dollar amounts lost, dates or quotes. Say "often" / "usually" instead of "never" unless the official source says never.
+Accuracy: every statement must be true according to official US sources (FTC, FBI IC3, USPS, IRS, SSA, the named company's own security pages). Do not invent statistics, dollar amounts lost, dates or quotes. Never use absolute words like "always", "never", "every", "all" in your own claims - say "usually", "often", "real companies don't ask by text" style wording, or quote the official source ("USPS says it will not text you a link unless you asked for tracking").
 {ALLOWED_STEPS_NOTE}
+{fix}
 
 Return JSON only:
 {{
