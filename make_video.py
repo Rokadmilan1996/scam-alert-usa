@@ -228,7 +228,7 @@ Return JSON only:
  "title": "catchy YouTube title, max 70 chars, ends with #shorts",
  "hook": "on-screen hook, max 34 chars, e.g. Got this USPS text?",
  "hook_voice": "one spoken sentence, max 18 words, ending with: don't tap that link.",
- "sender": "what the phone shows as sender, e.g. +1 (555) 013-2291 or an email address",
+ "sender": "max 30 chars, what the phone shows as sender: a 555-01xx phone number like +1 (555) 013-2291, or a short code like 72301",
  "message": "the fake scam message",
  "message_voice": "one short spoken sentence introducing the message, max 14 words",
  "flags": [
@@ -256,7 +256,9 @@ def validate(d):
                 return f"highlight '{f['highlight']}' not in message"
             if len(f["head"]) > 34 or len(f["sub"]) > 100:
                 return "flag text too long"
-        links = re.findall(r"[a-z0-9-]+(?:\.|\[\.\])[a-z]{2,}", msg, re.I)
+        if len(d.get("sender", "")) > 30:
+            return "sender too long"
+        links = re.findall(r"[a-z0-9-]+(?:\.|\[\.\])[a-z]{2,}", msg + " " + d.get("sender", ""), re.I)
         for l in links:
             if "[.]" not in l:
                 return f"link not defanged: {l}"
@@ -378,7 +380,7 @@ def phone(im, sender, msg, highlight=None):
     y1 = y0 + 160 + bh + 70
     d.rounded_rectangle([x0, y0, x1, y1], 60, fill=(18, 18, 22), outline=(80, 90, 110), width=6)
     d.rounded_rectangle([x0 + 22, y0 + 22, x1 - 22, y1 - 22], 44, fill=(242, 244, 248))
-    d.text((W // 2, y0 + 70), sender[:34], font=font("SemiBold", 30), fill=(60, 66, 80), anchor="mm")
+    d.text((W // 2, y0 + 70), sender[:30], font=font("SemiBold", 30), fill=(60, 66, 80), anchor="mm")
     d.text((W // 2, y0 + 108), "Text Message · Today", font=font("Regular", 24), fill=(130, 136, 150), anchor="mm")
     bx0, by0 = x0 + 50, y0 + 150
     d.rounded_rectangle([bx0, by0, bx0 + 680, by0 + bh], 34, fill=(225, 228, 235))
