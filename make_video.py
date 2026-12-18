@@ -461,8 +461,8 @@ def voice_lines(data):
     return ([data["hook_voice"], data["message_voice"]] + [f["voice"] for f in data["flags"]] + [
         "Here's what to do. Don't tap it, and don't reply. Forward the text to 7726. "
         "Report it at report fraud dot F T C dot gov. Then delete it.",
-        "Not sure about a message? Check it free with Scam Checker Pro. The link is on our channel page. "
-        "Subscribe for a new scam alert every day."])
+        "Have you gotten this one? Comment yes or no. Check any text free with Scam Checker Pro, "
+        "link on our channel page. Subscribe, because the next text you get could look just like this one."])
 
 
 # ----------------------------------------------------------------- 3. voice
