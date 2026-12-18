@@ -223,9 +223,17 @@ Accuracy: every statement must be true according to official US sources (FTC, FB
 {ALLOWED_STEPS_NOTE}
 {fix}
 
+VIEWS & RETENTION (very important - viewers swipe away within 2 seconds):
+- The hook must hit in the first second: name the brand and the fear ("Got a USPS text about your package?").
+- hook_voice: one short, urgent spoken sentence; no greeting, no "hey guys", no channel name.
+- Flags: each one a quick, concrete "aha" the viewer can check on their own phone; the strongest flag goes first.
+- Keep every spoken line short and punchy (the whole Short should be about 30-40 seconds).
+- TITLE (max 55 characters before #shorts): put the brand or scam name people would search for, plus an honest curiosity gap or warning, e.g. "This USPS Text Steals Your Card Number", "The Toll Text Scam Hitting Every State?", "Got This Apple ID Text? Don't Tap It". No lies, no ALL CAPS sentences, at most one emoji.
+- It is December: holiday package, gift card and shopping scams are what people are getting most right now - lean into the season when it fits this scam type.
+
 Return JSON only:
 {{
- "title": "catchy YouTube title, max 70 chars, ends with #shorts",
+ "title": "the title, ends with #shorts",
  "hook": "on-screen hook, max 34 chars, e.g. Got this USPS text?",
  "hook_voice": "one spoken sentence, max 18 words, ending with: don't tap that link.",
  "sender": "max 30 chars, what the phone shows as sender: a 555-01xx phone number like +1 (555) 013-2291, or a short code like 72301",
