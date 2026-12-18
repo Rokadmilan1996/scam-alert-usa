@@ -673,7 +673,16 @@ def publish_pin(vid):
     d = docs / "a" / slug
     d.mkdir(parents=True, exist_ok=True)
     src = WORK / "s2.png" if (WORK / "s2.png").exists() else WORK / "s1.png"
-    im = Image.open(src).convert("RGB").crop((0, 150, 1080, 1770))       # 1080x1620 = 2:3
+    im = Image.open(src).convert("RGB").crop((0, 0, 1080, 1620))         # 1080x1620 = 2:3
+    dr = ImageDraw.Draw(im)
+    dr.rectangle([0, 1180, 1080, 1620], fill=(11, 26, 58))
+    y = 1210
+    tf = fit_font(dr, title, "Black", 70, 980, 3)
+    for ln in wrap(dr, title, tf, 980)[:3]:
+        dr.text((540, y), ln, font=tf, fill=WHITE, anchor="ma")
+        y += tf.size + 12
+    dr.rounded_rectangle([90, 1480, 990, 1580], 26, fill=AMBER)
+    dr.text((540, 1530), "Check any text FREE - Scam Checker Pro", font=font("ExtraBold", 40), fill=NAVY, anchor="mm")
     im.save(d / "pin.jpg", quality=88)
     first = meta["description"].split("\n")[0][:300]
     url = SITE + "a/" + slug + "/"
