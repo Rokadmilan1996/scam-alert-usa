@@ -10,5 +10,11 @@
   "type": "fake Amazon order or account-locked text",
   "message": "Amazon: Your holiday package delivery is on hold due to address error. Update shipping details to avoid return at amazon",
   "date": "2026-12-18"
+ },
+ {
+  "title": "Got this 'Grandchild' text? It's a scam! #shorts",
+  "type": "grandparent / family emergency 'new number' text asking for money",
+  "message": "Hi Grandma, I'm in trouble and need help with a legal issue. Please don't tell Mom. Can you send $2,000 to this secure a",
+  "date": "2026-12-18"
  }
 ]
