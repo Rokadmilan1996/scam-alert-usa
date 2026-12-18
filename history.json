@@ -4,5 +4,11 @@
   "type": "fake Apple ID / iCloud locked text",
   "message": "Apple Security: Your Apple ID is locked due to suspicious activity. Verify your identity immediately at appleid-verify-u",
   "date": "2026-12-18"
+ },
+ {
+  "title": "Fake Amazon Delivery Text Scam! #shorts",
+  "type": "fake Amazon order or account-locked text",
+  "message": "Amazon: Your holiday package delivery is on hold due to address error. Update shipping details to avoid return at amazon",
+  "date": "2026-12-18"
  }
 ]
