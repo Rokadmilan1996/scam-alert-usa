@@ -235,7 +235,7 @@ Return JSON only:
 {{
  "title": "the title, ends with #shorts",
  "hook": "on-screen hook, max 34 chars, e.g. Got this USPS text?",
- "hook_voice": "one spoken sentence, max 18 words, ending with: don't tap that link.",
+ "hook_voice": "one spoken sentence, max 12 words, the first 3 words already name the brand or the fear, ending with: don't tap that link.",
  "sender": "max 30 chars, what the phone shows as sender: a 555-01xx phone number like +1 (555) 013-2291, or a short code like 72301",
  "message": "the fake scam message",
  "message_voice": "one short spoken sentence introducing the message, max 14 words",
@@ -544,7 +544,8 @@ def scene_clip(img_path, audio, timings, text, dst, idx):
     dur = duration(audio) + 0.35
     chunks = caption_chunks(timings, text)
     inputs = ["-framerate", str(FPS), "-i", img_path]
-    filt = "[0:v]format=yuv420p,loop=-1:1,trim=duration=%.3f,setpts=PTS-STARTPTS,fade=t=in:st=0:d=0.25[b0]" % dur
+    fade = "" if idx == 1 else ",fade=t=in:st=0:d=0.25"     # scene 1 starts sharp - no fade from black
+    filt = "[0:v]format=yuv420p,loop=-1:1,trim=duration=%.3f,setpts=PTS-STARTPTS%s[b0]" % (dur, fade)
     last = "b0"
     for k, ch in enumerate(chunks):
         png = WORK / f"cap{idx}_{k}.png"
