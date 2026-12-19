@@ -34,5 +34,11 @@
   "type": "fake student loan forgiveness text",
   "message": "FSA Alert: Your student loan forgiveness is approved. Update your banking details immediately at studentloans-portal[.]u",
   "date": "2026-12-19"
+ },
+ {
+  "title": "Did You Get This IRS Tax Refund Text? #shorts",
+  "type": "IRS or tax refund scam text or email",
+  "message": "IRS Notice: Your calculated tax refund of $1,240.50 is ready for deposit. Claim securely via irs-tax-portal-gov[.]com",
+  "date": "2026-12-19"
  }
 ]
