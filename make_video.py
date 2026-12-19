@@ -372,7 +372,7 @@ def pick_theme(data):
     seed = random.Random(data.get("title", "") + data.get("message", ""))
     THEME.update(emoji="\u26A0", top=NAVY, bot=NAVY2, acc=AMBER)
     for words, emo, top, bot, acc in THEMES:
-        if any(w in t for w in words):
+        if any(re.search(r"\b" + re.escape(w) + r"\b", t) for w in words):
             THEME.update(emoji=emo, top=top, bot=bot, acc=acc)
             break
     THEME.update(style=seed.randrange(3), phone=seed.choice(["light", "dark", "blue"]), layout=seed.randrange(3))
