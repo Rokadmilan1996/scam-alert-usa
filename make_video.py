@@ -344,14 +344,85 @@ def wrap(d, text, f, maxw):
     return lines
 
 
+THEMES = [  # (words in the scam type, emoji, top colour, bottom colour, accent)
+    (("usps", "package", "customs"), "\U0001F4E6", (40, 22, 8), (120, 62, 18), (255, 170, 60)),
+    (("bank", "zelle"), "\U0001F3E6", (4, 34, 26), (10, 92, 64), (90, 230, 150)),
+    (("toll",), "\U0001F697", (6, 30, 44), (12, 96, 120), (80, 220, 240)),
+    (("amazon",), "\U0001F6D2", (30, 20, 6), (110, 70, 10), (255, 196, 60)),
+    (("irs", "tax"), "\U0001F3DB", (40, 6, 10), (120, 18, 30), (255, 120, 120)),
+    (("grandparent", "family"), "\U0001F475", (30, 10, 44), (88, 30, 120), (220, 150, 255)),
+    (("job",), "\U0001F4BC", (14, 14, 46), (40, 40, 130), (140, 160, 255)),
+    (("prize", "gift card"), "\U0001F381", (44, 6, 34), (130, 18, 92), (255, 120, 200)),
+    (("social security", "medicare"), "\U0001FA7A", (6, 24, 50), (20, 70, 140), (120, 190, 255)),
+    (("apple", "icloud"), "\U0001F512", (16, 16, 20), (60, 64, 76), (200, 210, 230)),
+    (("paypal", "venmo"), "\U0001F4B8", (4, 26, 50), (10, 70, 130), (110, 200, 255)),
+    (("netflix", "streaming"), "\U0001F4FA", (24, 4, 6), (90, 10, 16), (255, 90, 90)),
+    (("wrong-number", "romance", "crypto"), "\U0001F4AC", (36, 8, 30), (100, 24, 80), (255, 140, 200)),
+    (("utility", "electric"), "\U0001F4A1", (34, 30, 4), (100, 86, 8), (255, 230, 80)),
+    (("dmv", "traffic", "license"), "\U0001F6A6", (8, 30, 14), (24, 90, 40), (255, 210, 60)),
+    (("student loan",), "\U0001F393", (10, 20, 46), (30, 56, 120), (255, 200, 90)),
+    (("warranty",), "\U0001F527", (24, 24, 28), (70, 70, 84), (255, 170, 60)),
+    (("microsoft", "norton", "subscription renewed"), "\U0001F4BB", (4, 20, 40), (12, 60, 110), (90, 200, 255)),
+]
+THEME = {"emoji": "\u26A0", "top": NAVY, "bot": NAVY2, "acc": AMBER, "style": 0, "phone": "light", "layout": 0}
+
+
+def pick_theme(data):
+    t = (data.get("type", "") + " " + data.get("title", "")).lower()
+    seed = random.Random(data.get("title", "") + data.get("message", ""))
+    THEME.update(emoji="\u26A0", top=NAVY, bot=NAVY2, acc=AMBER)
+    for words, emo, top, bot, acc in THEMES:
+        if any(w in t for w in words):
+            THEME.update(emoji=emo, top=top, bot=bot, acc=acc)
+            break
+    THEME.update(style=seed.randrange(3), phone=seed.choice(["light", "dark", "blue"]), layout=seed.randrange(3))
+
+
+EMOJI_FONT = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
+
+
+def emoji_img(ch, size):
+    try:
+        f = ImageFont.truetype(EMOJI_FONT, 109)
+    except Exception:
+        return None
+    im = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text((80, 80), ch, font=f, embedded_color=True, anchor="mm")
+    box = im.getbbox()
+    if not box:
+        return None
+    im = im.crop(box)
+    k = size / max(im.size)
+    return im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
+
+
+def paste_emoji(im, ch, cx, cy, size):
+    e = emoji_img(ch, size)
+    if e:
+        im.paste(e, (int(cx - e.width / 2), int(cy - e.height / 2)), e)
+    return e is not None
+
+
 def bg():
-    im = Image.new("RGB", (W, H), NAVY)
+    top, bot, acc = THEME["top"], THEME["bot"], THEME["acc"]
+    im = Image.new("RGB", (W, H), top)
     d = ImageDraw.Draw(im)
     for y in range(H):
         t = y / H
-        d.line([(0, y), (W, y)], fill=tuple(int(NAVY[i] * (1 - t) + NAVY2[i] * t) for i in range(3)))
-    d.rounded_rectangle([60, 70, W - 60, 170], 28, fill=(12, 28, 62), outline=(60, 90, 150), width=3)
-    d.text((W // 2, 120), "SCAM ALERT USA", font=font("ExtraBold", 46), fill=AMBER, anchor="mm")
+        d.line([(0, y), (W, y)], fill=tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
+    faint = tuple(min(255, int(c * 1.15) + 5) for c in bot)
+    if THEME["style"] == 0:      # diagonal stripes
+        for x in range(-H, W, 90):
+            d.line([(x, H), (x + H, 0)], fill=faint, width=18)
+    elif THEME["style"] == 1:    # dot grid
+        for yy in range(40, H, 80):
+            for xx in range(40 + (yy // 80 % 2) * 40, W, 80):
+                d.ellipse([xx - 6, yy - 6, xx + 6, yy + 6], fill=faint)
+    else:                        # big soft circles
+        for cx, cy, r in [(120, 380, 260), (980, 900, 330), (200, 1600, 300)]:
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=faint, width=24)
+    d.rounded_rectangle([60, 70, W - 60, 170], 28, fill=tuple(int(c * 0.6) for c in top), outline=acc, width=4)
+    d.text((W // 2, 120), "SCAM ALERT USA", font=font("ExtraBold", 46), fill=acc, anchor="mm")
     d.text((W // 2, H - 60), "AI-made explainer · for awareness only", font=font("Medium", 28), fill=GREY, anchor="mm")
     return im, d
 
@@ -386,12 +457,16 @@ def phone(im, sender, msg, highlight=None):
     lh = f.size + 14
     bh = len(lines) * lh + 50
     y1 = y0 + 160 + bh + 70
-    d.rounded_rectangle([x0, y0, x1, y1], 60, fill=(18, 18, 22), outline=(80, 90, 110), width=6)
-    d.rounded_rectangle([x0 + 22, y0 + 22, x1 - 22, y1 - 22], 44, fill=(242, 244, 248))
-    d.text((W // 2, y0 + 70), sender[:30], font=font("SemiBold", 30), fill=(60, 66, 80), anchor="mm")
+    pal = {"light": ((242, 244, 248), (225, 228, 235), (25, 28, 36), (60, 66, 80)),
+           "dark": ((22, 24, 30), (52, 56, 66), (240, 242, 246), (200, 205, 215)),
+           "blue": ((236, 242, 252), (214, 228, 250), (20, 30, 50), (40, 70, 130))}[THEME["phone"]]
+    screen, bubble, ink, head = pal
+    d.rounded_rectangle([x0, y0, x1, y1], 60, fill=(18, 18, 22), outline=THEME["acc"], width=6)
+    d.rounded_rectangle([x0 + 22, y0 + 22, x1 - 22, y1 - 22], 44, fill=screen)
+    d.text((W // 2, y0 + 70), sender[:30], font=font("SemiBold", 30), fill=head, anchor="mm")
     d.text((W // 2, y0 + 108), "Text Message · Today", font=font("Regular", 24), fill=(130, 136, 150), anchor="mm")
     bx0, by0 = x0 + 50, y0 + 150
-    d.rounded_rectangle([bx0, by0, bx0 + 680, by0 + bh], 34, fill=(225, 228, 235))
+    d.rounded_rectangle([bx0, by0, bx0 + 680, by0 + bh], 34, fill=bubble)
     # highlight: mark the characters of `highlight`, even when it runs over two lines
     flat = " ".join(lines)
     hs = flat.find(" ".join((highlight or "").split())) if highlight else -1
@@ -399,12 +474,13 @@ def phone(im, sender, msg, highlight=None):
     y, pos = by0 + 25, 0
     for ln in lines:
         a, b = max(hs, pos), min(he, pos + len(ln))
+        d.text((bx0 + 30, y), ln, font=f, fill=ink)
         if hs >= 0 and a < b:
             hx = bx0 + 30 + d.textlength(ln[:a - pos], font=f)
             hw = d.textlength(ln[a - pos:b - pos], font=f)
             d.rounded_rectangle([hx - 6, y - 4, hx + hw + 6, y + f.size + 8],
                                 8, fill=(255, 205, 205), outline=RED, width=4)
-        d.text((bx0 + 30, y), ln, font=f, fill=(25, 28, 36))
+            d.text((hx, y), ln[a - pos:b - pos], font=f, fill=(120, 0, 0))
         y += lh
         pos += len(ln) + 1
     return y1
@@ -413,16 +489,38 @@ def phone(im, sender, msg, highlight=None):
 def draw_scenes(data):
     scenes = []
     # 1 hook
+    pick_theme(data)
     im, d = bg()
-    block(d, 520, data["hook"], fit_font(d, data["hook"], "Black", 104, 940, 2), WHITE)
-    block(d, 860, "DON'T tap the link.", font("Black", 92), WHITE, hl_line=True)
-    block(d, 1120, "Here's how to spot it", font("SemiBold", 48), GREY)
+    lay = THEME["layout"]
+    if lay == 0:      # big icon, then the question
+        paste_emoji(im, THEME["emoji"], W // 2, 420, 300)
+        block(d, 640, data["hook"], fit_font(d, data["hook"], "Black", 104, 940, 2), WHITE)
+        block(d, 960, "DON'T tap the link.", font("Black", 88), WHITE, hl_line=True)
+        block(d, 1180, "Here's how to spot it", font("SemiBold", 48), THEME["acc"])
+    elif lay == 1:    # question on top, the fake text below with a SCAM stamp
+        block(d, 250, data["hook"], fit_font(d, data["hook"], "Black", 96, 940, 2), WHITE)
+        yb = phone(im, data["sender"], data["message"])
+        stamp = Image.new("RGBA", (620, 200), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(stamp)
+        sd.rounded_rectangle([8, 8, 612, 192], 26, outline=RED, width=16)
+        sd.text((310, 100), "SCAM", font=font("Black", 140), fill=RED, anchor="mm")
+        stamp = stamp.rotate(-14, expand=True, resample=Image.BICUBIC)
+        im.paste(stamp, (W // 2 - stamp.width // 2, (470 + yb) // 2 - stamp.height // 2), stamp)
+        paste_emoji(im, THEME["emoji"], 900, 470, 150)
+        d = ImageDraw.Draw(im)
+        block(d, min(yb + 60, 1650), "DON'T tap the link.", font("Black", 80), WHITE, hl_line=True)
+    else:             # warning sign + icon side by side, giant words
+        paste_emoji(im, "\u26A0", 330, 430, 260)
+        paste_emoji(im, THEME["emoji"], 750, 430, 260)
+        block(d, 680, data["hook"].upper(), fit_font(d, data["hook"].upper(), "Black", 110, 960, 3), THEME["acc"])
+        block(d, 1080, "It's a scam.", font("Black", 100), WHITE, hl_line=True)
+        block(d, 1300, "3 signs to spot it", font("Bold", 56), WHITE)
     scenes.append(im)
     # 2 the message
     im, d = bg()
     block(d, 270, "The fake text:", font("ExtraBold", 64), WHITE)
     yb = phone(im, data["sender"], data["message"])
-    block(d, yb + 70, "It looks real. It isn't.", font("Bold", 58), AMBER)
+    block(d, yb + 70, "It looks real. It isn't.", font("Bold", 58), THEME["acc"])
     scenes.append(im)
     # 3-5 red flags
     for i, fl in enumerate(data["flags"], 1):
@@ -452,7 +550,7 @@ def draw_scenes(data):
     d.text((W // 2, 860), "Scam Checker Pro", font=font("Black", 72), fill=NAVY, anchor="mm")
     d.text((W // 2, 960), "Paste any text → see the risk", font=font("SemiBold", 46), fill=(60, 70, 95), anchor="mm")
     d.text((W // 2, 1050), "Free · link on our channel page", font=font("Bold", 46), fill=GREEN, anchor="mm")
-    block(d, 1300, "Subscribe for a new scam alert every day", font("ExtraBold", 56), AMBER)
+    block(d, 1300, "Subscribe for a new scam alert every day", font("ExtraBold", 56), THEME["acc"])
     scenes.append(im)
     return scenes
 

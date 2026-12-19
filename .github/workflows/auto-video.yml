@@ -36,7 +36,7 @@ jobs:
         if: env.MODE != 'skip'
         run: |
           pip install -q edge-tts requests pillow google-api-python-client google-auth
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-color-emoji
 
       - name: Make the video
         if: env.MODE != 'skip'
