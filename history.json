@@ -22,5 +22,11 @@
   "type": "fake prize or gift card winner text (Walmart, Costco, Target)",
   "message": "Costco Alert: You won a $500 holiday gift card! Claim yours now before it expires today at costco-rewards-claim[.]com",
   "date": "2026-12-18"
+ },
+ {
+  "title": "Fake DMV Traffic Ticket Text Scam! #shorts",
+  "type": "fake DMV / driver license or traffic ticket fine text",
+  "message": "DMV Alert: Final notice for unpaid toll fine. License suspension pending. Pay immediately to avoid extra fees: ca-dmv-pa",
+  "date": "2026-12-19"
  }
 ]
