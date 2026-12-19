@@ -28,5 +28,11 @@
   "type": "fake DMV / driver license or traffic ticket fine text",
   "message": "DMV Alert: Final notice for unpaid toll fine. License suspension pending. Pay immediately to avoid extra fees: ca-dmv-pa",
   "date": "2026-12-19"
+ },
+ {
+  "title": "Got a Student Loan Text? Read This First #shorts",
+  "type": "fake student loan forgiveness text",
+  "message": "FSA Alert: Your student loan forgiveness is approved. Update your banking details immediately at studentloans-portal[.]u",
+  "date": "2026-12-19"
  }
 ]
