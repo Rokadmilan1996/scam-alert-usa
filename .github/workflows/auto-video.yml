@@ -60,7 +60,7 @@ jobs:
         run: python make_video.py upload
 
       - name: Remember that this video is finished
-        if: env.MODE != 'skip' && github.event_name != 'workflow_dispatch'
+        if: env.MODE != 'skip'
         run: python gate.py done short
 
       - name: Save used topics and schedule (no repeats)
