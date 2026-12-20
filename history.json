@@ -40,5 +40,11 @@
   "type": "IRS or tax refund scam text or email",
   "message": "IRS Notice: Your calculated tax refund of $1,240.50 is ready for deposit. Claim securely via irs-tax-portal-gov[.]com",
   "date": "2026-12-19"
+ },
+ {
+  "title": "Got This Netflix Payment Text? #shorts",
+  "type": "fake Netflix or streaming subscription payment failed text",
+  "message": "NETFLIX: Your last monthly payment failed. Update your billing info immediately to avoid account suspension: netflix-bil",
+  "date": "2026-12-20"
  }
 ]
