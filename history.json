@@ -46,5 +46,11 @@
   "type": "fake Netflix or streaming subscription payment failed text",
   "message": "NETFLIX: Your last monthly payment failed. Update your billing info immediately to avoid account suspension: netflix-bil",
   "date": "2026-12-20"
+ },
+ {
+  "title": "Got This Car Warranty Text? Read This First #shorts",
+  "type": "fake car warranty expiring text",
+  "message": "FINAL NOTICE: Your vehicle warranty is about to expire. Renew now to avoid losing coverage. Click here: car-warranty-ren",
+  "date": "2026-12-20"
  }
 ]
