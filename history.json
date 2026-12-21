@@ -64,5 +64,11 @@
   "type": "fake utility shut-off text (electric or water bill)",
   "message": "POWER ALERT: Your account is past due. Power will be disconnected today to avoid fees pay now at: power-bill-pay[.]com/q",
   "date": "2026-12-21"
+ },
+ {
+  "title": "Got This PayPal Or Venmo Payment Text? #shorts",
+  "type": "fake PayPal or Venmo payment received / refund text",
+  "message": "PayPal: We received a payment of $499.00 from your account to CryptoEx. If this wasn't you, cancel at pp-support-help[.]",
+  "date": "2026-12-21"
  }
 ]
