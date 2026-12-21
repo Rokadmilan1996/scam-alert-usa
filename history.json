@@ -52,5 +52,11 @@
   "type": "fake car warranty expiring text",
   "message": "FINAL NOTICE: Your vehicle warranty is about to expire. Renew now to avoid losing coverage. Click here: car-warranty-ren",
   "date": "2026-12-20"
+ },
+ {
+  "title": "Got This Zelle Text? Don't Lose Your Money #shorts",
+  "type": "fake Zelle 'reverse a payment' bank text",
+  "message": "Zelle Alert: We blocked a suspicious $480.00 transfer from your account to John Doe. To reverse this payment click now: ",
+  "date": "2026-12-21"
  }
 ]
