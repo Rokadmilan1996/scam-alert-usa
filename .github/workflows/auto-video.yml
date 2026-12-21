@@ -5,6 +5,11 @@ on:
     # Runs every hour; gate.py decides if a Short is due (15:43 + 23:43 UTC)
     - cron: "53 * * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "yes = make a Short even if none is due"
+        required: false
+        default: "no"
 
 permissions:
   contents: write
@@ -26,7 +31,9 @@ jobs:
       - name: Is a video due?
         run: |
           git fetch -q --depth=1 origin main && git reset -q --hard origin/main
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          # dispatched runs also ask gate.py (no extra Short before its time);
+          # force=yes makes one anyway
+          if [ "${{ github.event.inputs.force }}" = "yes" ]; then
             echo "MODE=short" >> "$GITHUB_ENV"
           else
             python gate.py check
