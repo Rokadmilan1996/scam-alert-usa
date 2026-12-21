@@ -58,5 +58,11 @@
   "type": "fake Zelle 'reverse a payment' bank text",
   "message": "Zelle Alert: We blocked a suspicious $480.00 transfer from your account to John Doe. To reverse this payment click now: ",
   "date": "2026-12-21"
+ },
+ {
+  "title": "Got This Electric Shut-off Text? #shorts",
+  "type": "fake utility shut-off text (electric or water bill)",
+  "message": "POWER ALERT: Your account is past due. Power will be disconnected today to avoid fees pay now at: power-bill-pay[.]com/q",
+  "date": "2026-12-21"
  }
 ]
