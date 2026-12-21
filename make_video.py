@@ -551,8 +551,22 @@ def draw_scenes(data):
     d.text((W // 2, 960), "Paste any text → see the risk", font=font("SemiBold", 46), fill=(60, 70, 95), anchor="mm")
     d.text((W // 2, 1050), "Free · link on our channel page", font=font("Bold", 46), fill=GREEN, anchor="mm")
     block(d, 1300, "Subscribe for a new scam alert every day", font("ExtraBold", 56), THEME["acc"])
+    if season_greeting():
+        block(d, 1480, season_greeting() + " Stay safe", font("Black", 64), WHITE, hl_line=True)
+        paste_emoji(im, "\U0001F384" if "Christmas" in season_greeting() else "\U0001F389", W // 2, 1640, 130)
     scenes.append(im)
     return scenes
+
+
+def season_greeting():
+    """Holiday greeting (owner asked 21 Dec 2026); turns itself off after 1 Jan."""
+    import datetime as _dt
+    t = _dt.datetime.now(_dt.timezone.utc)
+    if t.month == 12 and 14 <= t.day <= 26:
+        return "Merry Christmas!"
+    if (t.month == 12 and t.day >= 27) or (t.month == 1 and t.day <= 1):
+        return "Happy New Year!"
+    return ""
 
 
 def voice_lines(data):
@@ -560,7 +574,8 @@ def voice_lines(data):
         "Here's what to do. Don't tap it, and don't reply. Forward the text to 7726. "
         "Report it at report fraud dot F T C dot gov. Then delete it.",
         "Have you gotten this one? Comment yes or no. Check any text free with Scam Checker Pro, "
-        "link on our channel page. Subscribe, because the next text you get could look just like this one."])
+        "link on our channel page. " + (season_greeting() + " Stay safe this holiday season. " if season_greeting() else "")
+        + "Subscribe, because the next text you get could look just like this one."])
 
 
 # ----------------------------------------------------------------- 3. voice
