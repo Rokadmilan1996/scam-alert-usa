@@ -1,6 +1,7 @@
 """Scam Alert USA - automatic scam-awareness YouTube Shorts.
 
-  1. Gemini writes ONE realistic (made-up) scam text and its 3 red flags, as JSON
+  1. Gemini writes the script in one of 3 rotating formats (phone text + red flags, story with
+     real photos from Wikimedia Commons, "3 scams to watch")
   2. A second Gemini pass fact-checks every claim; anything but a style note blocks the video
   3. Edge TTS records the voice with word timings
   4. Every scene is drawn here (phone mock-up, red flags, what to do, Scam Checker Pro)
@@ -558,6 +559,364 @@ def draw_scenes(data):
     return scenes
 
 
+# ----------------------------------------------------------------- 2b. more formats (owner 22 Dec 2026:
+# "every day different content, not one theme, use real photos too")
+FORMATS = ["phone", "story", "top3"]          # rotates video by video
+
+WIDE_SCAM_TYPES = SCAM_TYPES + [
+    "phone call from a fake bank 'fraud department' asking you to move money to a 'safe account'",
+    "AI voice-clone call that sounds like a family member in trouble",
+    "fake tech-support pop-up on the computer with a phone number to call",
+    "QR code sticker on a parking meter that leads to a fake payment site",
+    "Facebook Marketplace buyer who 'overpays' or asks for a verification code",
+    "fake holiday charity donation request",
+    "rental listing scam asking for a deposit before you see the home",
+    "fake online store from a social media ad that never ships",
+    "caller who says you missed jury duty and must pay a fine",
+    "card skimmer hidden on a gas pump or ATM",
+    "romance scam that turns into a crypto 'investment'",
+    "fake 'Google Voice verification code' request",
+    "gift card payment demanded by a caller pretending to be a company or agency",
+    "fake delivery 'missed package' card left on the door",
+    "fake shopping refund or 'overcharge' phone call",
+]
+
+
+def photo_bg(query, used=None):
+    """A free photo from Wikimedia Commons for this scene (objects/places), or None."""
+    if TEST_MODE or not query:
+        return None
+    try:
+        r = requests.get("https://commons.wikimedia.org/w/api.php", timeout=30,
+                         headers={"User-Agent": "ScamAlertUSA/1.0 (github.com/Rokadmilan1996)"},
+                         params={"action": "query", "format": "json", "generator": "search",
+                                 "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": 15,
+                                 "prop": "imageinfo", "iiprop": "url|size|extmetadata|mime", "iiurlwidth": 1300})
+        pages = sorted((r.json().get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
+    except Exception as e:
+        log("  photo search failed:", str(e)[:120])
+        return None
+    for p in pages:
+        title = p.get("title", "")
+        ii = (p.get("imageinfo") or [{}])[0]
+        if ii.get("mime") not in ("image/jpeg", "image/png") or ii.get("width", 0) < 900:
+            continue
+        if re.search(r"logo|icon|map|diagram|flag|coat of arms|svg|chart|screenshot", title, re.I):
+            continue
+        if used is not None and title in used:
+            continue
+        try:
+            raw = requests.get(ii.get("thumburl") or ii["url"], timeout=60,
+                               headers={"User-Agent": "ScamAlertUSA/1.0"}).content
+            from io import BytesIO
+            im = Image.open(BytesIO(raw)).convert("RGB")
+        except Exception:
+            continue
+        meta = ii.get("extmetadata") or {}
+        artist = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", "")).strip()[:60]
+        lic = (meta.get("LicenseShortName") or {}).get("value", "")
+        if used is not None:
+            used[title] = f"{title.replace('File:', '')} - {artist or 'unknown'} ({lic or 'Wikimedia Commons'})"
+        log(f"  photo for '{query}': {title}")
+        return im
+    return None
+
+
+PW, PH = 1140, 2027          # photo scenes are drawn a bit bigger and slowly panned
+
+
+def photo_canvas(photo):
+    """Photo filling a PWxPH canvas, darkened so white text stays readable."""
+    if photo is None:           # plain gradient in the channel colours (no banner, _brand adds it)
+        top, bot = THEME["top"], THEME["bot"]
+        im = Image.new("RGB", (PW, PH))
+        d = ImageDraw.Draw(im)
+        for y in range(PH):
+            t = y / PH
+            d.line([(0, y), (PW, y)], fill=tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
+        return im
+    k = max(PW / photo.width, PH / photo.height)
+    ph = photo.resize((int(photo.width * k) + 1, int(photo.height * k) + 1), Image.LANCZOS)
+    x, y = (ph.width - PW) // 2, (ph.height - PH) // 2
+    im = ph.crop((x, y, x + PW, y + PH))
+    shade = Image.new("L", (PW, PH))
+    sd = ImageDraw.Draw(shade)
+    for yy in range(PH):        # darker at top and bottom, where the text sits
+        t = yy / PH
+        sd.line([(0, yy), (PW, yy)], fill=int(150 + 80 * abs(t - 0.45) * 2.2) if t > 0 else 200)
+    im = Image.composite(Image.new("RGB", (PW, PH), (0, 0, 0)), im, shade.point(lambda v: min(v, 215)))
+    return im
+
+
+def ptext(d, y, text, f, fill, maxw=940, gap=14, box=None):
+    for ln in wrap(d, text, f, maxw):
+        if box:
+            bw = d.textlength(ln, font=f)
+            d.rounded_rectangle([PW / 2 - bw / 2 - 20, y - 10, PW / 2 + bw / 2 + 20, y + f.size + 16], 16, fill=box)
+        d.text((PW // 2, y), ln, font=f, fill=fill, anchor="ma", stroke_width=0 if box else 3,
+               stroke_fill=(0, 0, 0))
+        y += f.size + gap
+    return y
+
+
+def badge(d, text, fill=None):
+    fill = fill or RED
+    f = font("ExtraBold", 44)
+    bw = d.textlength(text, font=f)
+    d.rounded_rectangle([PW / 2 - bw / 2 - 34, 240, PW / 2 + bw / 2 + 34, 326], 43, fill=fill)
+    d.text((PW // 2, 283), text, font=f, fill=WHITE, anchor="mm")
+
+
+def write_script_fmt(fmt, history):
+    recent = [h.get("type", "") for h in history[-15:]]
+    pool = WIDE_SCAM_TYPES if fmt == "story" else SCAM_TYPES
+    stype = random.choice([t for t in pool if t not in recent] or pool)
+    used = "; ".join(h.get("title", "") for h in history[-40:]) or "none yet"
+    fix = ""
+    for attempt in range(1, 4):
+        if fmt == "story":
+            data = _story_script(stype, used, fix)
+        else:
+            data = _top3_script(used, fix, [h.get("type", "") for h in history[-6:]])
+        problems = validate_fmt(fmt, data)
+        if problems:
+            log(f"  draft {attempt} not usable: {problems}")
+            continue
+        notes = fact_check_any(data)
+        if notes is None:
+            data["type"] = stype if fmt == "story" else "top 3: " + ", ".join(s["scam"] for s in data["items"])
+            return data
+        log(f"  draft {attempt} failed the fact-check: {notes}")
+        fix = ("\nA fact-checker rejected your last draft for these reasons - avoid them completely this time:\n- "
+               + "\n- ".join(str(n)[:300] for n in notes[:5]) + "\n")
+    raise RuntimeError("Three drafts failed the checks - no video this time")
+
+
+COMMON_RULES = """Accuracy: every statement must be true according to official US sources (FTC, FBI IC3, FCC, USPS, IRS, SSA, AARP Fraud Watch, the named company's own security pages). Do not invent statistics, dollar amounts lost, dates, news events or quotes. Avoid absolute words like "always", "never", "every", "all" in your own claims - say "usually", "often", "real companies don't ask this way".
+Any person in the video is clearly a made-up example ("Imagine Linda...", "Here's how it usually goes") - never claim it happened to a real person.
+No real phone numbers or working links. No real person's name besides officials quoted from official sources (better: none).
+photo: 2-4 plain English words for a stock photo of OBJECTS or PLACES that fit the scene (e.g. "smartphone in hand", "gas station pump", "parking meter", "laptop keyboard", "credit card", "mailbox suburban house", "grandmother phone call" is NOT allowed - no people). No brand names, no logos.
+VIEWS & RETENTION: the hook must hit in the first second (name the scam and the fear); short, punchy spoken lines; no greeting, no channel name. Title max 55 characters before #shorts, honest curiosity gap, the scam name people would search for, at most one emoji, no ALL CAPS sentence.
+It is the holiday season: shopping, package, charity and gift card scams are common - use that when it fits."""
+
+
+def _story_script(stype, used, fix):
+    prompt = f"""You write ONE YouTube Short for "{CHANNEL_NAME}" (teaches American adults, parents and grandparents to spot scams).
+FORMAT: a quick STORY. Walk the viewer through how this scam usually plays out, step by step, like a mini movie, then the warning signs and what to do.
+THIS VIDEO: {stype}.
+Already made (do not repeat): {used}
+{COMMON_RULES}
+{fix}
+Return JSON only:
+{{
+ "title": "... #shorts",
+ "hook": "on-screen hook, max 34 chars",
+ "hook_voice": "one spoken sentence, max 14 words",
+ "hook_photo": "photo words",
+ "scenes": [  exactly 4 story steps
+   {{"on_screen": "max 40 chars", "voice": "1-2 sentences, max 28 words", "photo": "photo words"}}
+ ],
+ "signs": ["3 warning signs, each max 38 chars"],
+ "signs_voice": "1-2 sentences naming the 3 signs, max 35 words",
+ "do": ["3 short true steps, each max 34 chars, e.g. Hang up and call the number on your card"],
+ "do_voice": "1-2 sentences, max 32 words",
+ "description": "2-3 helpful sentences, then 'Sources: <1-3 official sources such as ftc.gov pages>'",
+ "tags": ["8-12 short tags"]
+}}"""
+    if TEST_MODE:
+        return {"title": "The Gas Pump Trick Stealing Card Numbers #shorts", "hook": "Check the pump first!",
+                "hook_voice": "This tiny gas pump trick can empty your bank account.", "hook_photo": "gas station pump",
+                "scenes": [{"on_screen": f"Step {i}", "voice": f"This is story step number {i}, told in a short sentence.",
+                            "photo": "gas station pump"} for i in range(1, 5)],
+                "signs": ["Loose card slot", "Broken security seal", "Keypad feels thick"],
+                "signs_voice": "Watch for a loose card slot, a broken seal, and a thick keypad.",
+                "do": ["Pay inside or tap to pay", "Use a credit card", "Check your statements"],
+                "do_voice": "Pay inside or tap your card, and check your statements.",
+                "description": "Skimmers copy card data.\nSources: fbi.gov", "tags": ["skimmer"]}
+    return gemini(prompt, temperature=0.95)
+
+
+def _top3_script(used, fix, recent):
+    prompt = f"""You write ONE YouTube Short for "{CHANNEL_NAME}" (teaches American adults, parents and grandparents to spot scams).
+FORMAT: "3 scams to watch for" - three DIFFERENT current US scams in one fast Short (one text, one phone call, one online/in-person), each with one clear way to spot it.
+Recently covered (choose others if you can): {"; ".join(recent)}
+Already made titles (do not repeat): {used}
+{COMMON_RULES}
+{fix}
+Return JSON only:
+{{
+ "title": "... #shorts",
+ "hook": "on-screen hook, max 34 chars, e.g. 3 scams hitting phones now",
+ "hook_voice": "one spoken sentence, max 14 words",
+ "hook_photo": "photo words",
+ "items": [  exactly 3
+   {{"scam": "short scam name, max 30 chars", "spot": "how to spot it, max 60 chars", "voice": "2 sentences, max 32 words", "photo": "photo words"}}
+ ],
+ "do": ["3 short true steps, each max 34 chars"],
+ "do_voice": "1-2 sentences, max 32 words",
+ "description": "2-3 helpful sentences, then 'Sources: <1-3 official sources>'",
+ "tags": ["8-12 short tags"]
+}}"""
+    if TEST_MODE:
+        return {"title": "3 Holiday Scams To Watch #shorts", "hook": "3 scams hitting phones now",
+                "hook_voice": "Three holiday scams are hitting phones right now.", "hook_photo": "smartphone",
+                "items": [{"scam": f"Scam {i}", "spot": "How to spot it in one line", "voice": "Here is scam number "
+                           f"{i}. Here is how you spot it.", "photo": "credit card"} for i in range(1, 4)],
+                "do": ["Slow down", "Call the real number", "Report it at ftc.gov"],
+                "do_voice": "Slow down and call the real number.", "description": "Holiday scams.\nSources: ftc.gov",
+                "tags": ["scams"]}
+    return gemini(prompt, temperature=0.95)
+
+
+def validate_fmt(fmt, d):
+    try:
+        if not isinstance(d, dict) or len(d["hook"]) > 42 or "#shorts" not in d["title"].lower():
+            return "hook/title"
+        if fmt == "story":
+            if len(d["scenes"]) != 4 or len(d["signs"]) != 3 or len(d["do"]) != 3:
+                return "counts"
+            for s in d["scenes"]:
+                if len(s["on_screen"]) > 48 or len(s["voice"].split()) > 36:
+                    return "scene too long"
+        else:
+            if len(d["items"]) != 3 or len(d["do"]) != 3:
+                return "counts"
+            for s in d["items"]:
+                if len(s["scam"]) > 36 or len(s["spot"]) > 70 or len(s["voice"].split()) > 40:
+                    return "item too long"
+        text = json.dumps(d)
+        if re.search(r"\b(?!555)\d{3}[-. )]+\d{3}[-. ]\d{4}\b", text):
+            return "real-looking phone number"
+        if re.search(r"https?://(?!(www\.)?(ftc|fbi|ic3|fcc|usps|irs|ssa|aarp|consumer\.ftc|reportfraud\.ftc)\.)", text):
+            return "link"
+        return None
+    except (KeyError, TypeError) as e:
+        return f"missing field {e}"
+
+
+def fact_check_any(data):
+    if TEST_MODE:
+        return None
+    claims = {k: v for k, v in data.items() if k not in ("tags", "hook_photo") and "photo" not in k}
+    prompt = f"""You are a strict fact-checker for a US consumer-protection channel.
+Check every factual claim in this Short script about scams. Made-up example people ("Imagine Linda") are fine and are NOT claims.
+Compare with official guidance from the FTC, FBI IC3, FCC, USPS, IRS, SSA and the named companies' own security pages.
+Flag: wrong facts, invented statistics or numbers, absolute words that official sources do not support, advice that could hurt someone, or anything misleading.
+Do NOT flag style or wording preferences. Ignore the holiday greeting.
+
+SCRIPT:
+{json.dumps(claims, ensure_ascii=False, indent=1)}
+
+Return JSON only: {{"ok": true or false, "problems": ["..."], "style_only": true if every problem is only about style}}"""
+    try:
+        r = gemini(prompt, temperature=0.1)
+    except RuntimeError as e:
+        return [f"fact-check unavailable: {e}"]
+    if isinstance(r, list):
+        r = r[0] if r and isinstance(r[0], dict) else {}
+    if not isinstance(r, dict) or "ok" not in r:
+        return ["fact-check answer unreadable"]
+    if r.get("ok") or r.get("style_only"):
+        return None
+    return r.get("problems") or ["not ok"]
+
+
+def _photo_scene(photo, credits):
+    im = photo_canvas(photo)
+    return im, ImageDraw.Draw(im)
+
+
+def _brand(d):
+    d.text((PW // 2, 175), "SCAM ALERT USA", font=font("ExtraBold", 44), fill=AMBER, anchor="mm",
+           stroke_width=3, stroke_fill=(0, 0, 0))
+    d.text((PW // 2, PH - 170), "AI-made explainer · for awareness only", font=font("Medium", 28),
+           fill=(210, 215, 225), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0))
+
+
+def _do_scene(data, credits, photo_q):
+    im, d = _photo_scene(photo_bg(photo_q, credits), credits)
+    _brand(d)
+    badge(d, "WHAT TO DO", GREEN)
+    y = 450
+    for n, s in enumerate(data["do"], 1):
+        d.ellipse([110, y, 210, y + 100], fill=GREEN)
+        d.text((160, y + 50), str(n), font=font("Black", 56), fill=WHITE, anchor="mm")
+        for k, ln in enumerate(wrap(d, s, font("Bold", 58), 820)):
+            d.text((250, y + 14 + k * 68), ln, font=font("Bold", 58), fill=WHITE, stroke_width=3,
+                   stroke_fill=(0, 0, 0))
+        y += 250
+    return im
+
+
+def draw_story(data, credits):
+    scenes = []
+    im, d = _photo_scene(photo_bg(data.get("hook_photo"), credits), credits)
+    _brand(d)
+    badge(d, "SCAM ALERT")
+    ptext(d, 620, data["hook"].upper(), fit_font(d, data["hook"].upper(), "Black", 120, 940, 3), WHITE)
+    ptext(d, 1180, "Here's how it works", font("ExtraBold", 60), (20, 20, 20), box=AMBER)
+    scenes.append(im)
+    for i, s in enumerate(data["scenes"], 1):
+        im, d = _photo_scene(photo_bg(s.get("photo"), credits), credits)
+        _brand(d)
+        badge(d, f"STEP {i}", (40, 60, 110))
+        ptext(d, 440, s["on_screen"], fit_font(d, s["on_screen"], "Black", 92, 940, 3), WHITE)
+        scenes.append(im)
+    im, d = _photo_scene(photo_bg(data["scenes"][-1].get("photo"), credits), credits)
+    _brand(d)
+    badge(d, "3 WARNING SIGNS")
+    y = 450
+    for s in data["signs"]:
+        y = ptext(d, y, s, font("ExtraBold", 66), WHITE, box=(170, 30, 30)) + 70
+    scenes.append(im)
+    scenes.append(_do_scene(data, credits, data.get("hook_photo")))
+    lines = [data["hook_voice"]] + [s["voice"] for s in data["scenes"]] + [data["signs_voice"], data["do_voice"]]
+    return scenes, lines
+
+
+def draw_top3(data, credits):
+    scenes = []
+    im, d = _photo_scene(photo_bg(data.get("hook_photo"), credits), credits)
+    _brand(d)
+    badge(d, "SCAM ALERT")
+    ptext(d, 620, data["hook"].upper(), fit_font(d, data["hook"].upper(), "Black", 120, 940, 3), WHITE)
+    ptext(d, 1180, "Number 1 is everywhere", font("ExtraBold", 60), (20, 20, 20), box=AMBER)
+    scenes.append(im)
+    for i, s in enumerate(data["items"], 1):
+        im, d = _photo_scene(photo_bg(s.get("photo"), credits), credits)
+        _brand(d)
+        d.text((PW // 2, 520), f"#{i}", font=font("Black", 230), fill=AMBER, anchor="mm",
+               stroke_width=6, stroke_fill=(0, 0, 0))
+        y = ptext(d, 720, s["scam"].upper(), fit_font(d, s["scam"].upper(), "Black", 96, 940, 2), WHITE)
+        ptext(d, y + 60, "Spot it: " + s["spot"], font("Bold", 56), WHITE, box=(170, 30, 30))
+        scenes.append(im)
+    scenes.append(_do_scene(data, credits, data["items"][0].get("photo")))
+    lines = [data["hook_voice"]] + [s["voice"] for s in data["items"]] + [data["do_voice"]]
+    return scenes, lines
+
+
+def cta_scene():
+    """Same closing scene for every format (Scam Checker Pro + Subscribe + holiday greeting)."""
+    im, d = bg()
+    block(d, 420, "Not sure about a message?", font("Black", 80), WHITE)
+    d.rounded_rectangle([110, 760, W - 110, 1140], 40, fill=WHITE)
+    d.text((W // 2, 860), "Scam Checker Pro", font=font("Black", 72), fill=NAVY, anchor="mm")
+    d.text((W // 2, 960), "Paste any text → see the risk", font=font("SemiBold", 46), fill=(60, 70, 95), anchor="mm")
+    d.text((W // 2, 1050), "Free · link on our channel page", font=font("Bold", 46), fill=GREEN, anchor="mm")
+    block(d, 1300, "Subscribe for a new scam alert every day", font("ExtraBold", 56), THEME["acc"])
+    if season_greeting():
+        block(d, 1480, season_greeting() + " Stay safe", font("Black", 64), WHITE, hl_line=True)
+        paste_emoji(im, "\U0001F384" if "Christmas" in season_greeting() else "\U0001F389", W // 2, 1640, 130)
+    return im
+
+
+def cta_voice():
+    return ("Have you seen this one? Comment yes or no. Check any message free with Scam Checker Pro, "
+            "link on our channel page. " + (season_greeting() + " Stay safe this holiday season. "
+                                             if season_greeting() else "")
+            + "Subscribe, so the next scam doesn't catch you.")
+
+
 def season_greeting():
     """Holiday greeting (owner asked 21 Dec 2026); turns itself off after 1 Jan."""
     import datetime as _dt
@@ -658,7 +1017,16 @@ def scene_clip(img_path, audio, timings, text, dst, idx):
     chunks = caption_chunks(timings, text)
     inputs = ["-framerate", str(FPS), "-i", img_path]
     fade = "" if idx == 1 else ",fade=t=in:st=0:d=0.25"     # scene 1 starts sharp - no fade from black
-    filt = "[0:v]format=yuv420p,loop=-1:1,trim=duration=%.3f,setpts=PTS-STARTPTS%s[b0]" % (dur, fade)
+    if Image.open(img_path).size == (PW, PH):     # photo scene: slow pan across the bigger picture
+        sx, sy = PW - W, PH - H
+        rnd = random.Random(str(img_path))
+        x0, x1 = rnd.choice([(0, sx), (sx, 0), (sx // 2, sx // 2)])
+        y0, y1 = rnd.choice([(0, sy), (sy, 0)])
+        pan = (",crop=%d:%d:'%d+(%d)*t/%.3f':'%d+(%d)*t/%.3f'"
+               % (W, H, x0, x1 - x0, dur, y0, y1 - y0, dur))
+    else:
+        pan = ""
+    filt = "[0:v]format=yuv420p,loop=-1:1,trim=duration=%.3f,setpts=PTS-STARTPTS%s%s[b0]" % (dur, pan, fade)
     last = "b0"
     for k, ch in enumerate(chunks):
         png = WORK / f"cap{idx}_{k}.png"
@@ -724,10 +1092,26 @@ def build():
     WORK.mkdir(exist_ok=True)
     get_inter()
     history = load_history()
-    data = write_script(history)
-    log("Title:", data["title"])
-    scenes = draw_scenes(data)
-    lines = voice_lines(data)
+    fmt = os.getenv("SCAM_FORMAT") or FORMATS[len(history) % len(FORMATS)]
+    log("Format:", fmt)
+    credits = {}
+    if fmt != "phone":
+        try:
+            data = write_script_fmt(fmt, history)
+            log("Title:", data["title"])
+            pick_theme(data)
+            scenes, lines = (draw_story if fmt == "story" else draw_top3)(data, credits)
+            scenes.append(cta_scene())
+            lines.append(cta_voice())
+        except Exception as e:          # never miss a slot: fall back to the classic phone format
+            log(f"  {fmt} format failed ({str(e)[:200]}) - using the phone format")
+            fmt, credits = "phone", {}
+    if fmt == "phone":
+        data = write_script(history)
+        log("Title:", data["title"])
+        scenes = draw_scenes(data)
+        lines = voice_lines(data)
+
     clips = []
     for i, (im, text) in enumerate(zip(scenes, lines), 1):
         png = WORK / f"s{i}.png"
@@ -754,7 +1138,8 @@ def build():
             "(The link is also on our channel page.)\n\n"
             "If you get a scam text: don't tap or reply, forward it to 7726 (SPAM), "
             "report it at reportfraud.ftc.gov, then delete it.\n\n"
-            "The scam message in this video is a made-up example. This video is AI-assisted and "
+            + ("Photos: Wikimedia Commons - " + "; ".join(credits.values()) + "\n\n" if credits else "")
+            + "Any scam message or person in this video is a made-up example. This video is AI-assisted and "
             "fact-checked, for awareness only. Not affiliated with any company or agency named.\n\n"
             "Subscribe for a new scam alert every day.\n#scamalert #scams #shorts")
     title = data["title"] if "#shorts" in data["title"].lower() else data["title"][:60] + " #shorts"
@@ -762,7 +1147,8 @@ def build():
     (OUT / "meta.json").write_text(json.dumps(meta, indent=1))
     (OUT / "title.txt").write_text(meta["title"])
     (OUT / "upload_text.txt").write_text(meta["title"] + "\n\n" + meta["description"])
-    history.append({"title": data["title"], "type": data.get("type", ""), "message": data["message"][:120],
+    history.append({"title": data["title"], "type": data.get("type", ""), "format": fmt,
+                    "message": (data.get("message") or data.get("hook", ""))[:120],
                     "date": time.strftime("%Y-%m-%d")})
     save_history(history)
 
@@ -818,7 +1204,7 @@ h1{{font-size:26px}}a.b{{display:block;text-align:center;background:#1d63d8;colo
 <p>Got a scam text? Don't tap or reply. Forward it to 7726 (SPAM), report it at reportfraud.ftc.gov, then delete it.</p>
 <a class="b" href="{CHECKER_URL}">Check any text FREE with Scam Checker Pro</a>
 <a class="b" style="background:#e53935" href="https://www.youtube.com/@Scamalertusapro?sub_confirmation=1">Subscribe to Scam Alert USA</a>
-<p style="font-size:13px">The scam message shown is a made-up example. AI-assisted, fact-checked, for awareness only.</p></main></body></html>"""
+<p style="font-size:13px">Any scam message or person shown is a made-up example. AI-assisted, fact-checked, for awareness only.</p></main></body></html>"""
     (d / "index.html").write_text(page)
     # feed: newest 30 items, kept in docs/items.json
     items_file = docs / "items.json"
