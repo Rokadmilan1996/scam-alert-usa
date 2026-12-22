@@ -70,5 +70,12 @@
   "type": "fake PayPal or Venmo payment received / refund text",
   "message": "PayPal: We received a payment of $499.00 from your account to CryptoEx. If this wasn't you, cancel at pp-support-help[.]",
   "date": "2026-12-21"
+ },
+ {
+  "title": "Got This Bank Fraud Alert Text? Read This First #shorts",
+  "type": "fake bank fraud alert text asking to verify a login (Chase, Wells Fargo, Bank of America...)",
+  "format": "phone",
+  "message": "CHASE ALERT: We blocked a suspicious $482.90 charge at Best Buy. If this wasn't you, verify your login immediately at ch",
+  "date": "2026-12-22"
  }
 ]
