@@ -84,5 +84,12 @@
   "format": "story",
   "message": "Fake holiday charity scam alert",
   "date": "2026-12-23"
+ },
+ {
+  "title": "Got This Holiday Scam Alert? #shorts",
+  "type": "top 3: Fake Holiday Package Text, Fake Social Security Call, Fake Retail Gift Card Email",
+  "format": "top3",
+  "message": "3 holiday scams hitting phones",
+  "date": "2026-12-23"
  }
 ]
