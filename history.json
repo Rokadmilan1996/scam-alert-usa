@@ -112,5 +112,12 @@
   "format": "top3",
   "message": "3 scams hitting phones now",
   "date": "2026-12-25"
+ },
+ {
+  "title": "Got This Customs Package Fee Text? #shorts",
+  "type": "fake package from customs needing a fee",
+  "format": "phone",
+  "message": "US Customs Alert: Your international package is held due to unpaid import duties of $3.50. Pay now to avoid return to se",
+  "date": "2026-12-25"
  }
 ]
