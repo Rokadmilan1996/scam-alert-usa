@@ -119,5 +119,12 @@
   "format": "phone",
   "message": "US Customs Alert: Your international package is held due to unpaid import duties of $3.50. Pay now to avoid return to se",
   "date": "2026-12-25"
+ },
+ {
+  "title": "Got This Social Security Text? \ud83d\uded1 #shorts",
+  "type": "Social Security or Medicare benefit scam text",
+  "format": "story",
+  "message": "Social Security Benefit Scam",
+  "date": "2026-12-26"
  }
 ]
