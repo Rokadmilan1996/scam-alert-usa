@@ -175,5 +175,12 @@
   "format": "top3",
   "message": "3 holiday scams hitting US phones",
   "date": "2026-12-30"
+ },
+ {
+  "title": "Got This Netflix Payment Text? #shorts",
+  "type": "fake Netflix or streaming subscription payment failed text",
+  "format": "phone",
+  "message": "Netflix: Your monthly subscription payment failed. Update your billing details now to avoid service interruption: netfli",
+  "date": "2026-12-31"
  }
 ]
