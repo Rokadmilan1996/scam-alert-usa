@@ -182,5 +182,12 @@
   "format": "phone",
   "message": "Netflix: Your monthly subscription payment failed. Update your billing details now to avoid service interruption: netfli",
   "date": "2026-12-31"
+ },
+ {
+  "title": "Got This Zelle Reverse Payment Text? #shorts",
+  "type": "fake Zelle 'reverse a payment' bank text",
+  "format": "story",
+  "message": "Fake Zelle Reverse Text!",
+  "date": "2026-12-31"
  }
 ]
