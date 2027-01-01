@@ -189,5 +189,12 @@
   "format": "story",
   "message": "Fake Zelle Reverse Text!",
   "date": "2026-12-31"
+ },
+ {
+  "title": "3 Holiday Scams To Watch For \ud83c\udf84 #shorts",
+  "type": "top 3: Fake airline reward text, Imposter utility call, Fake event ticket site",
+  "format": "top3",
+  "message": "3 scams to watch for",
+  "date": "2027-01-01"
  }
 ]
