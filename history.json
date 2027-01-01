@@ -196,5 +196,12 @@
   "format": "top3",
   "message": "3 scams to watch for",
   "date": "2027-01-01"
+ },
+ {
+  "title": "Got This Remote Job Text? Read This First #shorts",
+  "type": "fake job offer by text (task job, $300 a day, move to WhatsApp or Telegram)",
+  "format": "phone",
+  "message": "Amazon HR: Earn $300/day rating items from home! No experience needed. Quick onboarding via Telegram: https://t[.]me/rem",
+  "date": "2027-01-01"
  }
 ]
